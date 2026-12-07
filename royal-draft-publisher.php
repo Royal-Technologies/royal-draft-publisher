@@ -1,0 +1,1643 @@
+<?php
+/**
+ * Plugin Name:       Royal Draft Publisher
+ * Plugin URI:        https://github.com/Royal-Technologies/royal-draft-publisher
+ * Update URI:        https://github.com/Royal-Technologies/royal-draft-publisher
+ * Description:       Private, draft-only API for creating WordPress draft posts and uploading featured images with a scoped API key. No publish or delete endpoint.
+ * Version:           1.0.0
+ * Author:            Royal Technologies
+ * Author URI:        https://www.royaltechbd.com/
+ * License:           GPL-2.0-or-later
+ * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
+ * Text Domain:       royal-draft-publisher
+ * Requires at least: 6.0
+ * Requires PHP:      7.4
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+define( 'RDP_VERSION', '1.0.0' );
+define( 'RDP_FILE', __FILE__ );
+define( 'RDP_OPTION', 'rdp_settings' );
+define( 'RDP_LOG_OPTION', 'rdp_log' );
+define( 'RDP_NAMESPACE', 'royal-draft/v1' );
+define( 'RDP_PATH', __DIR__ . '/' );
+define( 'RDP_URL', function_exists( 'plugin_dir_url' ) ? plugin_dir_url( __FILE__ ) : '' );
+define( 'RDP_UPDATE_JSON_URL', 'https://raw.githubusercontent.com/Royal-Technologies/royal-draft-publisher/main/royal-draft-publisher.json' );
+
+if ( file_exists( RDP_PATH . 'includes/updater.php' ) ) {
+	require_once RDP_PATH . 'includes/updater.php';
+}
+
+final class Royal_Draft_Publisher {
+
+	/**
+	 * Per-request authentication memoization so rest_send_allow_header()
+	 * does not count a single REST request multiple times against limits.
+	 *
+	 * @var array<int, array{request: object, sig: string, result: bool|WP_Error}>
+	 */
+	private static $auth_cache = array();
+
+	public static function init() {
+		add_action( 'init', array( __CLASS__, 'init_updater' ) );
+		add_action( 'rest_api_init', array( __CLASS__, 'register_routes' ) );
+		add_action( 'admin_menu', array( __CLASS__, 'admin_menu' ) );
+		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_assets' ) );
+		add_action( 'admin_post_rdp_save_settings', array( __CLASS__, 'handle_save_settings' ) );
+		add_action( 'admin_post_rdp_generate_key', array( __CLASS__, 'handle_generate_key' ) );
+		add_action( 'admin_post_rdp_revoke_key', array( __CLASS__, 'handle_revoke_key' ) );
+		add_action( 'admin_post_rdp_clear_log', array( __CLASS__, 'handle_clear_log' ) );
+		add_action( 'wp_ajax_rdp_save_settings', array( __CLASS__, 'ajax_save_settings' ) );
+		add_action( 'wp_ajax_rdp_generate_key', array( __CLASS__, 'ajax_generate_key' ) );
+		add_action( 'wp_ajax_rdp_revoke_key', array( __CLASS__, 'ajax_revoke_key' ) );
+		add_action( 'wp_ajax_rdp_clear_log', array( __CLASS__, 'ajax_clear_log' ) );
+		add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), array( __CLASS__, 'settings_link' ) );
+	}
+
+	public static function init_updater() {
+		if ( class_exists( 'Royal_Draft_Publisher_Updater' ) ) {
+			new Royal_Draft_Publisher_Updater( RDP_FILE, RDP_UPDATE_JSON_URL );
+		}
+	}
+
+	public static function activate() {
+		$settings = self::settings();
+		if ( empty( $settings['author_id'] ) ) {
+			$settings['author_id'] = get_current_user_id();
+			self::save_settings( $settings );
+		}
+		if ( false === get_option( RDP_LOG_OPTION, false ) ) {
+			add_option( RDP_LOG_OPTION, array(), '', false );
+		}
+	}
+
+	private static function defaults() {
+		return array(
+			'enabled'       => false,
+			'key_hash'      => '',
+			'key_prefix'    => '',
+			'key_created'   => '',
+			'author_id'     => 0,
+			'max_image_mb'  => 5,
+		);
+	}
+
+	private static function settings() {
+		$saved = get_option( RDP_OPTION, array() );
+		if ( ! is_array( $saved ) ) {
+			$saved = array();
+		}
+		return array_merge( self::defaults(), $saved );
+	}
+
+	private static function save_settings( $settings ) {
+		update_option( RDP_OPTION, $settings, false );
+	}
+
+	public static function settings_link( $links ) {
+		$url = admin_url( 'options-general.php?page=royal-draft-publisher' );
+		array_unshift( $links, '<a href="' . esc_url( $url ) . '">' . esc_html__( 'Settings', 'royal-draft-publisher' ) . '</a>' );
+		return $links;
+	}
+
+	public static function admin_menu() {
+		add_options_page(
+			__( 'Royal Draft Publisher', 'royal-draft-publisher' ),
+			__( 'Royal Draft Publisher', 'royal-draft-publisher' ),
+			'manage_options',
+			'royal-draft-publisher',
+			array( __CLASS__, 'render_settings_page' )
+		);
+	}
+
+	private static function notice_text( $code ) {
+		$notices = array(
+			'saved'    => __( 'Settings saved.', 'royal-draft-publisher' ),
+			'revoked'  => __( 'Previous API key deleted. API access is now stopped.', 'royal-draft-publisher' ),
+			'cleared'  => __( 'Recent API activity log cleared.', 'royal-draft-publisher' ),
+			'noauthor' => __( 'Choose a valid author user first.', 'royal-draft-publisher' ),
+		);
+		return isset( $notices[ $code ] ) ? $notices[ $code ] : '';
+	}
+
+	public static function enqueue_assets( $hook ) {
+		if ( 'settings_page_royal-draft-publisher' !== $hook ) {
+			return;
+		}
+		$settings = self::settings();
+
+		wp_enqueue_style(
+			'rdp-sweetalert2',
+			RDP_URL . 'assets/vendor/sweetalert2/sweetalert2.min.css',
+			array(),
+			'11.26.25'
+		);
+		wp_enqueue_script(
+			'rdp-sweetalert2',
+			RDP_URL . 'assets/vendor/sweetalert2/sweetalert2.min.js',
+			array(),
+			'11.26.25',
+			true
+		);
+
+		$css_ver = file_exists( RDP_PATH . 'assets/css/admin.css' ) ? (string) filemtime( RDP_PATH . 'assets/css/admin.css' ) : RDP_VERSION;
+		$js_ver  = file_exists( RDP_PATH . 'assets/js/admin.js' ) ? (string) filemtime( RDP_PATH . 'assets/js/admin.js' ) : RDP_VERSION;
+
+		wp_enqueue_style(
+			'rdp-admin',
+			RDP_URL . 'assets/css/admin.css',
+			array( 'rdp-sweetalert2' ),
+			$css_ver
+		);
+		wp_enqueue_script(
+			'rdp-admin',
+			RDP_URL . 'assets/js/admin.js',
+			array( 'rdp-sweetalert2' ),
+			$js_ver,
+			true
+		);
+
+		wp_localize_script(
+			'rdp-admin',
+			'rdpAdmin',
+			array(
+				'ajaxUrl' => admin_url( 'admin-ajax.php' ),
+				'nonce'   => wp_create_nonce( 'rdp_admin_nonce' ),
+				'hasKey'  => ! empty( $settings['key_hash'] ),
+				'i18n'    => array(
+					'statusActive'       => __( 'API Active', 'royal-draft-publisher' ),
+					'statusInactive'     => __( 'API Inactive', 'royal-draft-publisher' ),
+					'generateKeyLabel'   => __( 'Generate API key', 'royal-draft-publisher' ),
+					'rotateKeyLabel'     => __( 'Rotate API key', 'royal-draft-publisher' ),
+					'activeKeyBadge'     => __( 'Active Key', 'royal-draft-publisher' ),
+					'noKeyBadge'         => __( 'No Key', 'royal-draft-publisher' ),
+					'noKeyText'          => __( 'No API key generated yet. Click Generate API key below to create one.', 'royal-draft-publisher' ),
+					'createdPrefix'      => __( 'Created:', 'royal-draft-publisher' ),
+					'hashedNote'         => __( 'SHA-256 hashed', 'royal-draft-publisher' ),
+					'saving'             => __( 'Saving...', 'royal-draft-publisher' ),
+					'generating'         => __( 'Generating...', 'royal-draft-publisher' ),
+					'revoking'           => __( 'Deleting...', 'royal-draft-publisher' ),
+					'clearingLog'        => __( 'Clearing...', 'royal-draft-publisher' ),
+					'saved'              => __( 'Settings saved.', 'royal-draft-publisher' ),
+					'revoked'            => __( 'Previous API key deleted. API access stopped.', 'royal-draft-publisher' ),
+					'logCleared'         => __( 'Activity log cleared.', 'royal-draft-publisher' ),
+					'baseCopied'         => __( 'API base URL copied.', 'royal-draft-publisher' ),
+					'errorTitle'         => __( 'Could not complete action', 'royal-draft-publisher' ),
+					'requestFailed'      => __( 'Something went wrong. Please try again.', 'royal-draft-publisher' ),
+					'keyModalTitle'      => __( 'Your API Key is Ready', 'royal-draft-publisher' ),
+					'keyModalNotice'     => __( 'Copy this key now and paste it into the secure connect page. It will never be shown again, and only a SHA-256 hash is stored on this site.', 'royal-draft-publisher' ),
+					'keyModalConfirm'    => __( "I've copied and saved it", 'royal-draft-publisher' ),
+					'copyKey'            => __( 'Copy Key', 'royal-draft-publisher' ),
+					'copied'             => __( 'Copied!', 'royal-draft-publisher' ),
+					'apiBaseLabel'       => __( 'API Base:', 'royal-draft-publisher' ),
+					'rotateConfirmTitle' => __( 'Rotate API Key?', 'royal-draft-publisher' ),
+					'rotateConfirmText'  => __( 'Generating a new key immediately deletes and invalidates the previous key. Any connected tool using the old key will stop working.', 'royal-draft-publisher' ),
+					'rotateConfirmBtn'   => __( 'Yes, generate new key', 'royal-draft-publisher' ),
+					'revokeConfirmTitle' => __( 'Delete API Key?', 'royal-draft-publisher' ),
+					'revokeConfirmText'  => __( 'This permanently deletes the existing API key and stops all API access immediately.', 'royal-draft-publisher' ),
+					'revokeConfirmBtn'   => __( 'Yes, delete key', 'royal-draft-publisher' ),
+					'clearLogConfirmTitle' => __( 'Clear Activity Log?', 'royal-draft-publisher' ),
+					'clearLogConfirmText'  => __( 'This removes the stored recent API activity history from this page.', 'royal-draft-publisher' ),
+					'clearLogConfirmBtn'   => __( 'Yes, clear log', 'royal-draft-publisher' ),
+					'cancel'             => __( 'Cancel', 'royal-draft-publisher' ),
+				),
+			)
+		);
+	}
+
+	private static function seo_label() {
+		$seo = self::seo_plugin();
+		if ( 'rank-math' === $seo ) {
+			return 'Rank Math';
+		}
+		if ( 'yoast' === $seo ) {
+			return 'Yoast SEO';
+		}
+		return __( 'None detected', 'royal-draft-publisher' );
+	}
+
+	private static function log_entries() {
+		$log = get_option( RDP_LOG_OPTION, array() );
+		return is_array( $log ) ? $log : array();
+	}
+
+	private static function ui_state_payload( $settings, $extra = array() ) {
+		return array_merge(
+			array(
+				'enabled'      => ! empty( $settings['enabled'] ),
+				'has_key'      => ! empty( $settings['key_hash'] ),
+				'key_prefix'   => (string) $settings['key_prefix'],
+				'key_created'  => (string) $settings['key_created'],
+				'author_id'    => (int) $settings['author_id'],
+				'max_image_mb' => (int) $settings['max_image_mb'],
+				'api_base'     => rest_url( RDP_NAMESPACE ),
+				'log'          => array_slice( self::log_entries(), 0, 20 ),
+			),
+			$extra
+		);
+	}
+
+	public static function render_settings_page() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		$settings = self::settings();
+		$notice   = isset( $_GET['rdp_notice'] ) ? sanitize_key( wp_unslash( $_GET['rdp_notice'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display-only notice code.
+		$once_key = '';
+		$once_id  = 'rdp_once_key_' . get_current_user_id();
+		$stored_once = get_transient( $once_id );
+		if ( is_string( $stored_once ) && '' !== $stored_once ) {
+			$once_key = $stored_once;
+			delete_transient( $once_id );
+		}
+
+		$authors = array_values(
+			array_filter(
+				get_users(
+					array(
+						'capability' => 'edit_posts',
+						'orderby'    => 'display_name',
+						'order'      => 'ASC',
+					)
+				),
+				function ( $user ) {
+					return self::valid_author( $user->ID );
+				}
+			)
+		);
+		$log       = self::log_entries();
+		$has_key   = ! empty( $settings['key_hash'] );
+		$is_active = ! empty( $settings['enabled'] ) && $has_key;
+		$api_base  = rest_url( RDP_NAMESPACE );
+		?>
+		<div class="wrap rdp-wrap">
+			<div class="rdp-hero">
+				<div class="rdp-hero-left">
+					<div class="rdp-hero-logo" aria-hidden="true">
+						<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+							<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+							<path d="M9 12l2 2 4-4"/>
+						</svg>
+					</div>
+					<div>
+						<div class="rdp-hero-title-row">
+							<h1><?php esc_html_e( 'Royal Draft Publisher', 'royal-draft-publisher' ); ?></h1>
+							<span class="rdp-ver-pill">v<?php echo esc_html( RDP_VERSION ); ?></span>
+							<span id="rdp-hero-status-pill" class="rdp-status-pill <?php echo $is_active ? 'rdp-status-pill--active' : 'rdp-status-pill--inactive'; ?>">
+								<?php echo $is_active ? esc_html__( 'API Active', 'royal-draft-publisher' ) : esc_html__( 'API Inactive', 'royal-draft-publisher' ); ?>
+							</span>
+						</div>
+						<p class="rdp-hero-sub">
+							<?php esc_html_e( 'Private, draft-only REST API for creating draft posts and uploading images. Never publishes or deletes.', 'royal-draft-publisher' ); ?>
+						</p>
+					</div>
+				</div>
+				<div class="rdp-hero-stats">
+					<div class="rdp-kpi">
+						<div class="rdp-kpi-label"><?php esc_html_e( 'Security Mode', 'royal-draft-publisher' ); ?></div>
+						<div class="rdp-kpi-val"><?php esc_html_e( 'Draft-Only', 'royal-draft-publisher' ); ?></div>
+					</div>
+					<div class="rdp-kpi">
+						<div class="rdp-kpi-label"><?php esc_html_e( 'SEO Plugin', 'royal-draft-publisher' ); ?></div>
+						<div class="rdp-kpi-val"><?php echo esc_html( self::seo_label() ); ?></div>
+					</div>
+					<div class="rdp-kpi">
+						<div class="rdp-kpi-label"><?php esc_html_e( 'Max Image', 'royal-draft-publisher' ); ?></div>
+						<div id="rdp-kpi-max-mb" class="rdp-kpi-val"><?php echo esc_html( (int) $settings['max_image_mb'] . ' MB' ); ?></div>
+					</div>
+				</div>
+			</div>
+
+			<?php if ( '' !== $notice && '' !== self::notice_text( $notice ) ) : ?>
+				<div class="rdp-inline-notice <?php echo 'noauthor' === $notice ? 'rdp-inline-notice--warn' : ''; ?>">
+					<?php echo esc_html( self::notice_text( $notice ) ); ?>
+				</div>
+			<?php endif; ?>
+
+			<?php if ( '' !== $once_key ) : ?>
+				<div class="rdp-inline-notice">
+					<strong><?php esc_html_e( 'Your API Key (shown once):', 'royal-draft-publisher' ); ?></strong>
+					<div class="rdp-copy-row" style="margin-top:8px;">
+						<input type="text" readonly class="rdp-copy-input" value="<?php echo esc_attr( $once_key ); ?>" onclick="this.select();" />
+					</div>
+				</div>
+			<?php endif; ?>
+
+			<div class="rdp-grid">
+				<!-- Settings Card -->
+				<section class="rdp-card">
+					<div class="rdp-card-head">
+						<div class="rdp-card-title-wrap">
+							<div class="rdp-card-icon" aria-hidden="true">
+								<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+									<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+								</svg>
+							</div>
+							<div>
+								<h2><?php esc_html_e( 'API Configuration', 'royal-draft-publisher' ); ?></h2>
+								<p class="rdp-card-sub"><?php esc_html_e( 'Control API status, draft author, and upload limits.', 'royal-draft-publisher' ); ?></p>
+							</div>
+						</div>
+					</div>
+					<div class="rdp-card-body">
+						<form id="rdp-settings-form" method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+							<input type="hidden" name="action" value="rdp_save_settings" />
+							<?php wp_nonce_field( 'rdp_save_settings' ); ?>
+
+							<div class="rdp-field">
+								<div class="rdp-toggle-row">
+									<div class="rdp-toggle-text">
+										<strong><?php esc_html_e( 'Enable API access', 'royal-draft-publisher' ); ?></strong>
+										<span><?php esc_html_e( 'Turn off anytime to pause external draft requests without deleting your key.', 'royal-draft-publisher' ); ?></span>
+									</div>
+									<label class="rdp-switch" for="rdp-enabled">
+										<input id="rdp-enabled" type="checkbox" name="enabled" value="1" <?php checked( ! empty( $settings['enabled'] ) ); ?> />
+										<span class="rdp-switch-slider"></span>
+									</label>
+								</div>
+							</div>
+
+							<div class="rdp-field">
+								<label class="rdp-field-label" for="rdp-author"><?php esc_html_e( 'Draft author', 'royal-draft-publisher' ); ?></label>
+								<select id="rdp-author" class="rdp-select" name="author_id">
+									<?php foreach ( $authors as $author ) : ?>
+										<?php $is_admin_user = user_can( $author, 'manage_options' ); ?>
+										<option value="<?php echo esc_attr( $author->ID ); ?>" data-is-admin="<?php echo $is_admin_user ? '1' : '0'; ?>" <?php selected( (int) $settings['author_id'], $author->ID ); ?>>
+											<?php echo esc_html( $author->display_name . ' (' . $author->user_login . ')' ); ?>
+										</option>
+									<?php endforeach; ?>
+								</select>
+								<p class="rdp-field-desc"><?php esc_html_e( 'Use a dedicated Editor user (e.g. royal-draft), not your main Administrator account.', 'royal-draft-publisher' ); ?></p>
+								<div id="rdp-author-admin-warn" class="rdp-admin-warn" hidden>
+									<span>&#9888;</span>
+									<span><?php esc_html_e( 'This account has Administrator privileges. Creating and selecting a dedicated Editor user is recommended.', 'royal-draft-publisher' ); ?></span>
+								</div>
+							</div>
+
+							<div class="rdp-field">
+								<label class="rdp-field-label" for="rdp-max-image"><?php esc_html_e( 'Maximum image size', 'royal-draft-publisher' ); ?></label>
+								<div class="rdp-input-group">
+									<input id="rdp-max-image" type="number" name="max_image_mb" min="1" max="20" step="1" value="<?php echo esc_attr( (int) $settings['max_image_mb'] ); ?>" />
+									<span class="rdp-input-suffix">MB</span>
+								</div>
+								<p class="rdp-field-desc"><?php esc_html_e( 'Allowed formats: JPG, PNG and WebP only (1–20 MB).', 'royal-draft-publisher' ); ?></p>
+							</div>
+
+							<div class="rdp-actions">
+								<button id="rdp-save-btn" type="submit" class="rdp-btn rdp-btn-primary">
+									<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>
+									</svg>
+									<span><?php esc_html_e( 'Save settings', 'royal-draft-publisher' ); ?></span>
+								</button>
+							</div>
+						</form>
+					</div>
+				</section>
+
+				<!-- API Key & Connection Card -->
+				<section class="rdp-card">
+					<div class="rdp-card-head">
+						<div class="rdp-card-title-wrap">
+							<div class="rdp-card-icon" aria-hidden="true">
+								<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+									<path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+								</svg>
+							</div>
+							<div>
+								<h2><?php esc_html_e( 'API Key & Endpoint', 'royal-draft-publisher' ); ?></h2>
+								<p class="rdp-card-sub"><?php esc_html_e( 'Generate, rotate, or permanently delete the site API key.', 'royal-draft-publisher' ); ?></p>
+							</div>
+						</div>
+					</div>
+					<div class="rdp-card-body">
+						<div id="rdp-key-panel" class="rdp-key-panel <?php echo $has_key ? 'rdp-key-panel--active' : ''; ?>">
+							<?php if ( $has_key ) : ?>
+								<div class="rdp-key-panel-top">
+									<span class="rdp-badge rdp-badge--success"><?php esc_html_e( 'Active Key', 'royal-draft-publisher' ); ?></span>
+									<code class="rdp-key-prefix"><?php echo esc_html( $settings['key_prefix'] . '…' ); ?></code>
+								</div>
+								<p class="rdp-key-meta">
+									<?php
+									printf(
+										/* translators: %s: creation timestamp. */
+										esc_html__( 'Created: %s · SHA-256 hashed', 'royal-draft-publisher' ),
+										esc_html( $settings['key_created'] )
+									);
+									?>
+								</p>
+							<?php else : ?>
+								<div class="rdp-key-panel-top">
+									<span class="rdp-badge rdp-badge--muted"><?php esc_html_e( 'No Key', 'royal-draft-publisher' ); ?></span>
+								</div>
+								<p class="rdp-key-meta"><?php esc_html_e( 'No API key generated yet. Click Generate API key below to create one.', 'royal-draft-publisher' ); ?></p>
+							<?php endif; ?>
+						</div>
+
+						<p class="rdp-field-desc">
+							<?php esc_html_e( 'The full key is displayed once in a popup on this page. Generating a new key invalidates the previous one, and Delete removes it permanently.', 'royal-draft-publisher' ); ?>
+						</p>
+
+						<div class="rdp-actions">
+							<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline-flex;">
+								<input type="hidden" name="action" value="rdp_generate_key" />
+								<?php wp_nonce_field( 'rdp_generate_key' ); ?>
+								<button id="rdp-generate-btn" type="button" class="rdp-btn rdp-btn-primary">
+									<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+										<path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+									</svg>
+									<span class="rdp-btn-label"><?php echo $has_key ? esc_html__( 'Rotate API key', 'royal-draft-publisher' ) : esc_html__( 'Generate API key', 'royal-draft-publisher' ); ?></span>
+								</button>
+							</form>
+
+							<button id="rdp-revoke-btn" type="button" class="rdp-btn rdp-btn-danger-outline" <?php echo $has_key ? '' : 'hidden'; ?>>
+								<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+									<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+								</svg>
+								<span><?php esc_html_e( 'Delete API key', 'royal-draft-publisher' ); ?></span>
+							</button>
+						</div>
+
+						<div class="rdp-endpoint-box">
+							<label class="rdp-field-label" for="rdp-api-base-input"><?php esc_html_e( 'REST API Base URL', 'royal-draft-publisher' ); ?></label>
+							<div class="rdp-copy-row">
+								<input id="rdp-api-base-input" type="text" readonly class="rdp-copy-input" value="<?php echo esc_attr( $api_base ); ?>" onclick="this.select();" />
+								<button id="rdp-copy-base-btn" type="button" class="rdp-btn rdp-btn-secondary rdp-btn-sm"><?php esc_html_e( 'Copy', 'royal-draft-publisher' ); ?></button>
+							</div>
+							<div class="rdp-chip-row">
+								<span class="rdp-chip"><?php esc_html_e( 'HTTPS Required', 'royal-draft-publisher' ); ?></span>
+								<span class="rdp-chip"><?php esc_html_e( '120 req / hour', 'royal-draft-publisher' ); ?></span>
+								<span class="rdp-chip"><?php esc_html_e( 'SHA-256 Key Hash', 'royal-draft-publisher' ); ?></span>
+								<span class="rdp-chip"><?php esc_html_e( 'No Publish / Delete', 'royal-draft-publisher' ); ?></span>
+								<span class="rdp-chip"><?php esc_html_e( 'GitHub Auto-Updates', 'royal-draft-publisher' ); ?></span>
+							</div>
+						</div>
+					</div>
+				</section>
+			</div>
+
+			<!-- Recent API Activity Card -->
+			<section class="rdp-card">
+				<div class="rdp-card-head">
+					<div class="rdp-card-title-wrap">
+						<div class="rdp-card-icon" aria-hidden="true">
+							<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+							</svg>
+						</div>
+						<div>
+							<h2><?php esc_html_e( 'Recent API Activity', 'royal-draft-publisher' ); ?></h2>
+							<p class="rdp-card-sub"><?php esc_html_e( 'Latest 20 actions (keys and post content are never logged).', 'royal-draft-publisher' ); ?></p>
+						</div>
+					</div>
+					<button id="rdp-clear-log-btn" type="button" class="rdp-btn rdp-btn-secondary rdp-btn-sm" <?php echo empty( $log ) ? 'hidden' : ''; ?>>
+						<?php esc_html_e( 'Clear log', 'royal-draft-publisher' ); ?>
+					</button>
+				</div>
+
+				<div id="rdp-log-empty" class="rdp-empty" <?php echo empty( $log ) ? '' : 'hidden'; ?>>
+					<?php esc_html_e( 'No API activity recorded yet.', 'royal-draft-publisher' ); ?>
+				</div>
+
+				<div id="rdp-log-table-wrap" class="rdp-table-wrap" <?php echo empty( $log ) ? 'hidden' : ''; ?>>
+					<table class="rdp-table">
+						<thead>
+							<tr>
+								<th><?php esc_html_e( 'Time', 'royal-draft-publisher' ); ?></th>
+								<th><?php esc_html_e( 'Action', 'royal-draft-publisher' ); ?></th>
+								<th><?php esc_html_e( 'Result', 'royal-draft-publisher' ); ?></th>
+								<th><?php esc_html_e( 'Post / Media ID', 'royal-draft-publisher' ); ?></th>
+								<th><?php esc_html_e( 'Slug / File', 'royal-draft-publisher' ); ?></th>
+							</tr>
+						</thead>
+						<tbody id="rdp-log-tbody">
+						<?php foreach ( array_slice( $log, 0, 20 ) as $entry ) : ?>
+							<?php
+							$res_val     = isset( $entry['result'] ) ? (string) $entry['result'] : '';
+							$badge_class = 'rdp-badge rdp-badge--warn';
+							if ( 'success' === $res_val ) {
+								$badge_class = 'rdp-badge rdp-badge--success';
+							} elseif ( 'invalid_key' === $res_val ) {
+								$badge_class = 'rdp-badge rdp-badge--danger';
+							}
+							$obj_id   = isset( $entry['object_id'] ) ? (int) $entry['object_id'] : 0;
+							$slug_val = isset( $entry['slug'] ) ? (string) $entry['slug'] : '';
+							?>
+							<tr>
+								<td class="rdp-mono"><?php echo esc_html( isset( $entry['time'] ) ? $entry['time'] : '' ); ?></td>
+								<td><?php echo esc_html( isset( $entry['action'] ) ? $entry['action'] : '' ); ?></td>
+								<td><span class="<?php echo esc_attr( $badge_class ); ?>"><?php echo esc_html( $res_val ); ?></span></td>
+								<td class="rdp-mono"><?php echo $obj_id ? esc_html( '#' . $obj_id ) : '&mdash;'; ?></td>
+								<td class="rdp-mono"><?php echo '' !== $slug_val ? esc_html( $slug_val ) : '&mdash;'; ?></td>
+							</tr>
+						<?php endforeach; ?>
+						</tbody>
+					</table>
+				</div>
+			</section>
+		</div>
+		<script>
+		// Keep progressive enhancement working if admin-post fallback button is clicked before JS binds.
+		document.addEventListener('DOMContentLoaded', function () {
+			var genBtn = document.getElementById('rdp-generate-btn');
+			if (genBtn && typeof rdpAdmin === 'undefined') {
+				genBtn.type = 'submit';
+			}
+		});
+		</script>
+		<?php
+	}
+
+	private static function require_admin_action( $nonce_action ) {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'You do not have permission to do this.', 'royal-draft-publisher' ) );
+		}
+		check_admin_referer( $nonce_action );
+	}
+
+	private static function require_ajax_admin() {
+		if ( ! check_ajax_referer( 'rdp_admin_nonce', 'nonce', false ) ) {
+			wp_send_json_error( array( 'message' => __( 'Security check failed. Please refresh the page and try again.', 'royal-draft-publisher' ) ), 403 );
+		}
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'You do not have permission to do this.', 'royal-draft-publisher' ) ), 403 );
+		}
+	}
+
+	private static function redirect_notice( $code ) {
+		wp_safe_redirect( admin_url( 'options-general.php?page=royal-draft-publisher&rdp_notice=' . $code ) );
+		exit;
+	}
+
+	private static function clear_key_budget_transient( $key_hash ) {
+		if ( '' !== $key_hash ) {
+			delete_transient( 'rdp_budget_' . substr( (string) $key_hash, 0, 16 ) . '_' . gmdate( 'YmdH' ) );
+		}
+	}
+
+	private static function perform_save_settings( $enabled, $author_id, $max_mb ) {
+		$settings                 = self::settings();
+		$settings['enabled']      = (bool) $enabled;
+		$settings['author_id']    = absint( $author_id );
+		$settings['max_image_mb'] = max( 1, min( 20, absint( $max_mb ) ) );
+		if ( ! self::valid_author( $settings['author_id'] ) ) {
+			return new WP_Error( 'rdp_noauthor', __( 'Choose a valid author user first.', 'royal-draft-publisher' ) );
+		}
+		self::save_settings( $settings );
+		return $settings;
+	}
+
+	private static function perform_generate_key( $author_id = 0 ) {
+		$settings = self::settings();
+		if ( $author_id > 0 ) {
+			$settings['author_id'] = absint( $author_id );
+		}
+		if ( ! self::valid_author( (int) $settings['author_id'] ) ) {
+			return new WP_Error( 'rdp_noauthor', __( 'Choose a valid author user first.', 'royal-draft-publisher' ) );
+		}
+		self::clear_key_budget_transient( (string) $settings['key_hash'] );
+		$key                     = 'rdp_live_' . bin2hex( random_bytes( 24 ) );
+		$settings['key_hash']    = hash( 'sha256', $key );
+		$settings['key_prefix']  = substr( $key, 0, 17 );
+		$settings['key_created'] = current_time( 'mysql' );
+		$settings['enabled']     = true;
+		self::save_settings( $settings );
+		self::log( 'generate_key', 'success', 0, '' );
+		return array( 'key' => $key, 'settings' => $settings );
+	}
+
+	private static function perform_revoke_key() {
+		$settings = self::settings();
+		self::clear_key_budget_transient( (string) $settings['key_hash'] );
+		$settings['key_hash']    = '';
+		$settings['key_prefix']  = '';
+		$settings['key_created'] = '';
+		$settings['enabled']     = false;
+		self::save_settings( $settings );
+		self::log( 'revoke_key', 'success', 0, '' );
+		return $settings;
+	}
+
+	public static function handle_save_settings() {
+		self::require_admin_action( 'rdp_save_settings' );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$enabled = ! empty( $_POST['enabled'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$author_id = isset( $_POST['author_id'] ) ? absint( $_POST['author_id'] ) : 0;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$max_mb = isset( $_POST['max_image_mb'] ) ? absint( $_POST['max_image_mb'] ) : 5;
+
+		$result = self::perform_save_settings( $enabled, $author_id, $max_mb );
+		if ( is_wp_error( $result ) ) {
+			self::redirect_notice( 'noauthor' );
+		}
+		self::redirect_notice( 'saved' );
+	}
+
+	public static function handle_generate_key() {
+		self::require_admin_action( 'rdp_generate_key' );
+		$result = self::perform_generate_key();
+		if ( is_wp_error( $result ) ) {
+			self::redirect_notice( 'noauthor' );
+		}
+		set_transient( 'rdp_once_key_' . get_current_user_id(), $result['key'], 30 );
+		self::redirect_notice( 'saved' );
+	}
+
+	public static function handle_revoke_key() {
+		self::require_admin_action( 'rdp_revoke_key' );
+		self::perform_revoke_key();
+		self::redirect_notice( 'revoked' );
+	}
+
+	public static function handle_clear_log() {
+		self::require_admin_action( 'rdp_clear_log' );
+		update_option( RDP_LOG_OPTION, array(), false );
+		self::redirect_notice( 'cleared' );
+	}
+
+	public static function ajax_save_settings() {
+		self::require_ajax_admin();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$enabled = ! empty( $_POST['enabled'] ) && '0' !== (string) $_POST['enabled'];
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$author_id = isset( $_POST['author_id'] ) ? absint( $_POST['author_id'] ) : 0;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$max_mb = isset( $_POST['max_image_mb'] ) ? absint( $_POST['max_image_mb'] ) : 5;
+
+		$result = self::perform_save_settings( $enabled, $author_id, $max_mb );
+		if ( is_wp_error( $result ) ) {
+			wp_send_json_error( array( 'message' => $result->get_error_message() ), 422 );
+		}
+		wp_send_json_success(
+			self::ui_state_payload(
+				$result,
+				array( 'message' => __( 'Settings saved.', 'royal-draft-publisher' ) )
+			)
+		);
+	}
+
+	public static function ajax_generate_key() {
+		self::require_ajax_admin();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$author_id = isset( $_POST['author_id'] ) ? absint( $_POST['author_id'] ) : 0;
+		$result    = self::perform_generate_key( $author_id );
+		if ( is_wp_error( $result ) ) {
+			wp_send_json_error( array( 'message' => $result->get_error_message() ), 422 );
+		}
+		wp_send_json_success(
+			self::ui_state_payload(
+				$result['settings'],
+				array( 'key' => $result['key'] )
+			)
+		);
+	}
+
+	public static function ajax_revoke_key() {
+		self::require_ajax_admin();
+		$settings = self::perform_revoke_key();
+		wp_send_json_success(
+			self::ui_state_payload(
+				$settings,
+				array( 'message' => __( 'Previous API key deleted. API access stopped.', 'royal-draft-publisher' ) )
+			)
+		);
+	}
+
+	public static function ajax_clear_log() {
+		self::require_ajax_admin();
+		update_option( RDP_LOG_OPTION, array(), false );
+		wp_send_json_success(
+			array(
+				'message' => __( 'Activity log cleared.', 'royal-draft-publisher' ),
+				'log'     => array(),
+			)
+		);
+	}
+
+	private static function valid_author( $user_id ) {
+		$user = get_user_by( 'id', (int) $user_id );
+		return $user && user_can( $user, 'edit_posts' ) && user_can( $user, 'upload_files' );
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Authentication and rate limiting
+	 * ------------------------------------------------------------------- */
+
+	private static function client_ip() {
+		return isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
+	}
+
+	private static function fail_key() {
+		return 'rdp_fail_' . md5( self::client_ip() );
+	}
+
+	private static function str_param( $request, $key ) {
+		$value = $request->get_param( $key );
+		return is_scalar( $value ) ? (string) $value : '';
+	}
+
+	private static function presented_key( $request ) {
+		$header = $request->get_header( 'x-rdp-api-key' );
+		if ( is_string( $header ) && '' !== trim( $header ) ) {
+			return trim( $header );
+		}
+		$auth = $request->get_header( 'authorization' );
+		if ( ( ! is_string( $auth ) || '' === $auth ) && isset( $_SERVER['HTTP_AUTHORIZATION'] ) ) {
+			$auth = sanitize_text_field( wp_unslash( $_SERVER['HTTP_AUTHORIZATION'] ) );
+		}
+		if ( ( ! is_string( $auth ) || '' === $auth ) && isset( $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ) ) {
+			$auth = sanitize_text_field( wp_unslash( $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ) );
+		}
+		if ( is_string( $auth ) && 0 === stripos( $auth, 'Bearer ' ) ) {
+			return trim( substr( $auth, 7 ) );
+		}
+		return '';
+	}
+
+	public static function authenticate( $request ) {
+		$settings = self::settings();
+		$key      = self::presented_key( $request );
+		$req_id   = is_object( $request ) ? spl_object_id( $request ) : 0;
+		$sig      = ( ! empty( $settings['enabled'] ) ? '1' : '0' )
+			. '|' . (string) $settings['key_hash']
+			. '|' . (int) $settings['author_id']
+			. '|' . hash( 'sha256', $key );
+
+		if ( $req_id && isset( self::$auth_cache[ $req_id ] ) ) {
+			$cached = self::$auth_cache[ $req_id ];
+			if ( $cached['request'] === $request && $cached['sig'] === $sig ) {
+				if ( true === $cached['result'] ) {
+					wp_set_current_user( (int) $settings['author_id'] );
+				}
+				return $cached['result'];
+			}
+		}
+
+		$result = self::evaluate_auth( $settings, $key );
+		if ( $req_id ) {
+			if ( count( self::$auth_cache ) >= 20 ) {
+				self::$auth_cache = array_slice( self::$auth_cache, -19, null, true );
+			}
+			self::$auth_cache[ $req_id ] = array(
+				'request' => $request,
+				'sig'     => $sig,
+				'result'  => $result,
+			);
+		}
+		return $result;
+	}
+
+	private static function evaluate_auth( $settings, $key ) {
+		if ( ! is_ssl() ) {
+			return new WP_Error( 'rdp_https_required', __( 'HTTPS is required for API access.', 'royal-draft-publisher' ), array( 'status' => 403 ) );
+		}
+		if ( empty( $settings['enabled'] ) || empty( $settings['key_hash'] ) ) {
+			return new WP_Error( 'rdp_disabled', __( 'API access is disabled or no key exists.', 'royal-draft-publisher' ), array( 'status' => 403 ) );
+		}
+
+		$failures = (int) get_transient( self::fail_key() );
+		if ( $failures >= 20 ) {
+			return new WP_Error( 'rdp_rate_limited', __( 'Too many failed attempts. Try again later.', 'royal-draft-publisher' ), array( 'status' => 429 ) );
+		}
+
+		if ( '' === $key || ! hash_equals( (string) $settings['key_hash'], hash( 'sha256', $key ) ) ) {
+			set_transient( self::fail_key(), $failures + 1, 15 * MINUTE_IN_SECONDS );
+			// Log at most one auth failure per IP every five minutes to avoid log flooding.
+			$log_key = 'rdp_fail_logged_' . md5( self::client_ip() );
+			if ( false === get_transient( $log_key ) ) {
+				set_transient( $log_key, 1, 5 * MINUTE_IN_SECONDS );
+				self::log( 'auth', 'invalid_key', 0, '' );
+			}
+			return new WP_Error( 'rdp_invalid_key', __( 'Invalid API key.', 'royal-draft-publisher' ), array( 'status' => 401 ) );
+		}
+
+		if ( ! self::valid_author( (int) $settings['author_id'] ) ) {
+			return new WP_Error( 'rdp_invalid_author', __( 'The configured draft author is not valid.', 'royal-draft-publisher' ), array( 'status' => 403 ) );
+		}
+
+		// Overall request budget for this key: 120 requests per UTC hour bucket.
+		$budget_key = 'rdp_budget_' . substr( (string) $settings['key_hash'], 0, 16 ) . '_' . gmdate( 'YmdH' );
+		$used       = (int) get_transient( $budget_key );
+		if ( $used >= 120 ) {
+			return new WP_Error( 'rdp_rate_limited', __( 'Hourly API request limit reached.', 'royal-draft-publisher' ), array( 'status' => 429 ) );
+		}
+		set_transient( $budget_key, $used + 1, HOUR_IN_SECONDS + 60 );
+
+		delete_transient( self::fail_key() );
+		wp_set_current_user( (int) $settings['author_id'] );
+		return true;
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Routes
+	 * ------------------------------------------------------------------- */
+
+	public static function register_routes() {
+		$auth = array( __CLASS__, 'authenticate' );
+
+		register_rest_route( RDP_NAMESPACE, '/ping', array(
+			'methods'             => 'GET',
+			'callback'            => array( __CLASS__, 'route_ping' ),
+			'permission_callback' => $auth,
+		) );
+		register_rest_route( RDP_NAMESPACE, '/categories', array(
+			'methods'             => 'GET',
+			'callback'            => array( __CLASS__, 'route_categories' ),
+			'permission_callback' => $auth,
+		) );
+		register_rest_route( RDP_NAMESPACE, '/check-slug', array(
+			'methods'             => 'GET',
+			'callback'            => array( __CLASS__, 'route_check_slug' ),
+			'permission_callback' => $auth,
+			'args'                => array(
+				'slug' => array( 'required' => true, 'type' => 'string' ),
+			),
+		) );
+		register_rest_route( RDP_NAMESPACE, '/media', array(
+			'methods'             => 'POST',
+			'callback'            => array( __CLASS__, 'route_create_media' ),
+			'permission_callback' => $auth,
+		) );
+		register_rest_route( RDP_NAMESPACE, '/posts', array(
+			'methods'             => 'POST',
+			'callback'            => array( __CLASS__, 'route_create_post' ),
+			'permission_callback' => $auth,
+		) );
+		register_rest_route( RDP_NAMESPACE, '/posts/(?P<id>\d+)', array(
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( __CLASS__, 'route_get_post' ),
+				'permission_callback' => $auth,
+			),
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'route_update_post' ),
+				'permission_callback' => $auth,
+			),
+		) );
+	}
+
+	private static function ok( $data, $status = 200 ) {
+		return new WP_REST_Response( array( 'success' => true, 'data' => $data ), $status );
+	}
+
+	private static function error( $code, $message, $status = 400, $extra = array() ) {
+		return new WP_Error( $code, $message, array_merge( array( 'status' => $status ), $extra ) );
+	}
+
+	private static function seo_plugin() {
+		if ( defined( 'RANK_MATH_VERSION' ) || class_exists( 'RankMath' ) ) {
+			return 'rank-math';
+		}
+		if ( defined( 'WPSEO_VERSION' ) ) {
+			return 'yoast';
+		}
+		return 'none';
+	}
+
+	public static function route_ping( $request ) {
+		$settings = self::settings();
+		$author   = get_user_by( 'id', (int) $settings['author_id'] );
+		return self::ok( array(
+			'plugin'        => 'royal-draft-publisher',
+			'version'       => RDP_VERSION,
+			'site_name'     => get_bloginfo( 'name' ),
+			'site_url'      => home_url( '/' ),
+			'author_id'     => $author ? $author->ID : 0,
+			'author_name'   => $author ? $author->display_name : '',
+			'draft_only'    => true,
+			'seo_plugin'    => self::seo_plugin(),
+			'max_image_mb'  => (int) $settings['max_image_mb'],
+			'key_prefix'    => $settings['key_prefix'],
+		) );
+	}
+
+	public static function route_categories( $request ) {
+		$terms = get_categories( array( 'hide_empty' => false, 'number' => 200 ) );
+		$out   = array();
+		foreach ( $terms as $term ) {
+			$out[] = array(
+				'id'     => $term->term_id,
+				'name'   => $term->name,
+				'slug'   => $term->slug,
+				'parent' => $term->parent,
+				'count'  => $term->count,
+			);
+		}
+		return self::ok( array( 'categories' => $out ) );
+	}
+
+	private static function find_posts_by_slug( $slug, $exclude_id = 0 ) {
+		$posts = get_posts( array(
+			'post_type'      => 'post',
+			'post_status'    => array( 'publish', 'draft', 'pending', 'future', 'private' ),
+			'name'           => $slug,
+			'posts_per_page' => 10,
+			'post__not_in'   => $exclude_id ? array( (int) $exclude_id ) : array(),
+		) );
+		return $posts;
+	}
+
+	public static function route_check_slug( $request ) {
+		$slug = sanitize_title( self::str_param( $request, 'slug' ) );
+		if ( '' === $slug ) {
+			return self::error( 'rdp_invalid_slug', __( 'A valid slug is required.', 'royal-draft-publisher' ), 422 );
+		}
+		$found = array();
+		foreach ( self::find_posts_by_slug( $slug ) as $post ) {
+			$found[] = array(
+				'id'     => $post->ID,
+				'title'  => $post->post_title,
+				'status' => $post->post_status,
+				'slug'   => $post->post_name,
+				'link'   => get_permalink( $post ),
+			);
+		}
+		$page = get_page_by_path( $slug, OBJECT, 'page' );
+		return self::ok( array(
+			'slug'        => $slug,
+			'exists'      => ! empty( $found ),
+			'posts'       => $found,
+			'page_exists' => (bool) $page,
+		) );
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Media upload
+	 * ------------------------------------------------------------------- */
+
+	private static function valid_request_id( $value ) {
+		return is_string( $value ) && 1 === preg_match( '/^[A-Za-z0-9_-]{8,128}$/', $value );
+	}
+
+	private static function find_by_request_id( $request_id, $post_type ) {
+		$statuses = ( 'attachment' === $post_type )
+			? array( 'inherit' )
+			: array( 'draft', 'pending', 'publish', 'future', 'private' );
+		$posts = get_posts( array(
+			'post_type'      => $post_type,
+			'post_status'    => $statuses,
+			'posts_per_page' => 1,
+			'meta_key'       => '_rdp_client_request_id', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- small lookup by unique request ID.
+			'meta_value'     => $request_id, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- small lookup by unique request ID.
+		) );
+		return $posts ? $posts[0] : null;
+	}
+
+	private static function media_summary( $attachment_id ) {
+		$file = get_attached_file( $attachment_id );
+		$meta = wp_get_attachment_metadata( $attachment_id );
+		return array(
+			'id'       => (int) $attachment_id,
+			'url'      => wp_get_attachment_url( $attachment_id ),
+			'filename' => $file ? basename( $file ) : '',
+			'alt_text' => (string) get_post_meta( $attachment_id, '_wp_attachment_image_alt', true ),
+			'title'    => get_the_title( $attachment_id ),
+			'width'    => isset( $meta['width'] ) ? (int) $meta['width'] : 0,
+			'height'   => isset( $meta['height'] ) ? (int) $meta['height'] : 0,
+			'mime'     => get_post_mime_type( $attachment_id ),
+		);
+	}
+
+	public static function route_create_media( $request ) {
+		$settings   = self::settings();
+		$request_id = self::str_param( $request, 'client_request_id' );
+		if ( '' !== $request_id ) {
+			if ( ! self::valid_request_id( $request_id ) ) {
+				return self::error( 'rdp_invalid_request_id', __( 'client_request_id must be 8-128 letters, numbers, dashes or underscores.', 'royal-draft-publisher' ), 422 );
+			}
+			$existing = self::find_by_request_id( $request_id, 'attachment' );
+			if ( $existing ) {
+				return self::ok( array( 'media' => self::media_summary( $existing->ID ), 'idempotent' => true ) );
+			}
+		}
+
+		$files = $request->get_file_params();
+		if ( empty( $files['file'] ) || ! is_array( $files['file'] ) ) {
+			return self::error( 'rdp_no_file', __( 'No image file was uploaded. Send it as multipart field "file".', 'royal-draft-publisher' ), 422 );
+		}
+		$file = $files['file'];
+		if ( ! isset( $file['error'] ) || UPLOAD_ERR_OK !== (int) $file['error'] ) {
+			return self::error( 'rdp_upload_error', __( 'The upload failed on the server.', 'royal-draft-publisher' ), 422 );
+		}
+
+		$filename = isset( $file['name'] ) && is_string( $file['name'] ) ? $file['name'] : '';
+		if ( 1 !== preg_match( '/^[a-z0-9][a-z0-9_-]*\.(jpg|jpeg|png|webp)$/', $filename ) ) {
+			return self::error( 'rdp_invalid_filename', __( 'Filename must be lowercase letters, numbers, dashes or underscores, ending in .jpg, .jpeg, .png or .webp.', 'royal-draft-publisher' ), 422 );
+		}
+
+		$max_bytes = (int) $settings['max_image_mb'] * MB_IN_BYTES;
+		if ( empty( $file['size'] ) || (int) $file['size'] > $max_bytes ) {
+			return self::error(
+				'rdp_file_too_large',
+				sprintf(
+					/* translators: %d: maximum size in MB. */
+					__( 'Image exceeds the %d MB limit.', 'royal-draft-publisher' ),
+					(int) $settings['max_image_mb']
+				),
+				422
+			);
+		}
+
+		$allowed_mimes = array(
+			'jpg|jpeg' => 'image/jpeg',
+			'png'      => 'image/png',
+			'webp'     => 'image/webp',
+		);
+		$check = wp_check_filetype_and_ext( $file['tmp_name'], $filename, $allowed_mimes );
+		if ( empty( $check['ext'] ) || empty( $check['type'] ) || false === @getimagesize( $file['tmp_name'] ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- invalid image is handled as a validation error.
+			return self::error( 'rdp_invalid_image', __( 'The uploaded file is not a valid JPG, PNG or WebP image.', 'royal-draft-publisher' ), 422 );
+		}
+
+		// Never silently rename: an existing attachment with the same filename is a conflict.
+		global $wpdb;
+		$like_suffix = '%/' . $wpdb->esc_like( $filename );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- exact attachment filename conflict check.
+		$same_name_ids = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT pm.post_id
+				FROM {$wpdb->postmeta} pm
+				INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+				WHERE pm.meta_key = '_wp_attached_file'
+				AND ( pm.meta_value = %s OR pm.meta_value LIKE %s )
+				AND p.post_type = 'attachment'
+				AND p.post_status != 'trash'
+				LIMIT 20",
+				$filename,
+				$like_suffix
+			)
+		);
+		foreach ( $same_name_ids as $existing_id ) {
+			$existing_id = (int) $existing_id;
+			$attached    = get_attached_file( $existing_id );
+			if ( $attached && basename( $attached ) === $filename ) {
+				self::log( 'upload_media', 'filename_conflict', $existing_id, $filename );
+				return self::error(
+					'rdp_filename_conflict',
+					__( 'An image with this exact filename already exists.', 'royal-draft-publisher' ),
+					409,
+					array( 'media' => self::media_summary( $existing_id ) )
+				);
+			}
+		}
+
+		$uploads = wp_upload_dir();
+		if ( ! empty( $uploads['error'] ) ) {
+			return self::error( 'rdp_upload_dir_error', __( 'The uploads directory is not available.', 'royal-draft-publisher' ), 500 );
+		}
+		if ( file_exists( trailingslashit( $uploads['path'] ) . $filename ) ) {
+			return self::error( 'rdp_filename_conflict', __( 'A file with this exact filename already exists in the uploads folder.', 'royal-draft-publisher' ), 409 );
+		}
+
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		require_once ABSPATH . 'wp-admin/includes/image.php';
+		require_once ABSPATH . 'wp-admin/includes/media.php';
+
+		// Keep the exact filename: no "-scaled" rename for large images.
+		add_filter( 'big_image_size_threshold', '__return_false' );
+		$moved = wp_handle_upload( $file, array(
+			'test_form'                => false,
+			'mimes'                    => $allowed_mimes,
+			'unique_filename_callback' => function () use ( $filename ) {
+				return $filename;
+			},
+		) );
+
+		if ( ! is_array( $moved ) || ! empty( $moved['error'] ) || empty( $moved['file'] ) ) {
+			remove_filter( 'big_image_size_threshold', '__return_false' );
+			return self::error( 'rdp_upload_error', __( 'The image could not be saved.', 'royal-draft-publisher' ), 500 );
+		}
+		if ( basename( $moved['file'] ) !== $filename ) {
+			// Another plugin or filter renamed the file; do not accept a different name.
+			@unlink( $moved['file'] ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- cleanup of a rejected upload.
+			remove_filter( 'big_image_size_threshold', '__return_false' );
+			return self::error( 'rdp_filename_changed', __( 'The server changed the filename, so the upload was rejected.', 'royal-draft-publisher' ), 500 );
+		}
+
+		$alt_text = sanitize_text_field( self::str_param( $request, 'alt_text' ) );
+		$title    = sanitize_text_field( self::str_param( $request, 'title' ) );
+		$caption  = sanitize_textarea_field( self::str_param( $request, 'caption' ) );
+		$purpose  = sanitize_key( self::str_param( $request, 'purpose' ) );
+		if ( ! in_array( $purpose, array( 'featured', 'inline' ), true ) ) {
+			$purpose = 'inline';
+		}
+		if ( '' === $title ) {
+			$title = pathinfo( $filename, PATHINFO_FILENAME );
+		}
+
+		$attachment_id = wp_insert_attachment( wp_slash( array(
+			'post_mime_type' => $moved['type'],
+			'post_title'     => $title,
+			'post_excerpt'   => $caption,
+			'post_status'    => 'inherit',
+			'post_author'    => (int) $settings['author_id'],
+			'guid'           => $moved['url'],
+		) ), $moved['file'] );
+
+		if ( is_wp_error( $attachment_id ) || ! $attachment_id ) {
+			@unlink( $moved['file'] ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- cleanup of a failed attachment.
+			remove_filter( 'big_image_size_threshold', '__return_false' );
+			return self::error( 'rdp_attachment_error', __( 'The image could not be added to the media library.', 'royal-draft-publisher' ), 500 );
+		}
+
+		$metadata = wp_generate_attachment_metadata( $attachment_id, $moved['file'] );
+		if ( is_array( $metadata ) && ! empty( $metadata ) ) {
+			wp_update_attachment_metadata( $attachment_id, $metadata );
+		}
+		remove_filter( 'big_image_size_threshold', '__return_false' );
+
+		if ( '' !== $alt_text ) {
+			update_post_meta( $attachment_id, '_wp_attachment_image_alt', wp_slash( $alt_text ) );
+		}
+		update_post_meta( $attachment_id, '_rdp_purpose', $purpose );
+		if ( '' !== $request_id ) {
+			update_post_meta( $attachment_id, '_rdp_client_request_id', $request_id );
+		}
+
+		self::log( 'upload_media', 'success', $attachment_id, $filename );
+		return self::ok( array( 'media' => self::media_summary( $attachment_id ), 'idempotent' => false ), 201 );
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Posts
+	 * ------------------------------------------------------------------- */
+
+	private static function sanitize_content( $content ) {
+		$content = strip_shortcodes( (string) $content );
+
+		$allowed_blocks = array(
+			'paragraph', 'heading', 'list', 'list-item', 'quote', 'pullquote',
+			'image', 'table', 'separator', 'spacer', 'buttons', 'button',
+			'columns', 'column', 'group', 'preformatted', 'code', 'verse',
+			'details', 'media-text',
+		);
+
+		// Keep only safe core block delimiters, with a small attribute whitelist.
+		$content = preg_replace_callback(
+			'/<!--\s*(\/?)wp:([a-z0-9\/_-]+)(?:\s+(\{.*?\}))?\s*(\/?)-->/s',
+			function ( $matches ) use ( $allowed_blocks ) {
+				$name = $matches[2];
+				if ( 0 === strpos( $name, 'core/' ) ) {
+					$name = substr( $name, 5 );
+				}
+				if ( ! in_array( $name, $allowed_blocks, true ) ) {
+					return '';
+				}
+				if ( '/' === $matches[1] ) {
+					return '<!-- /wp:' . $name . ' -->';
+				}
+				$attrs = array();
+				if ( ! empty( $matches[3] ) ) {
+					$decoded = json_decode( $matches[3], true );
+					if ( is_array( $decoded ) ) {
+						if ( isset( $decoded['level'] ) ) {
+							$attrs['level'] = max( 1, min( 6, (int) $decoded['level'] ) );
+						}
+						if ( isset( $decoded['ordered'] ) ) {
+							$attrs['ordered'] = (bool) $decoded['ordered'];
+						}
+						if ( isset( $decoded['id'] ) ) {
+							$attrs['id'] = absint( $decoded['id'] );
+						}
+						if ( isset( $decoded['sizeSlug'] ) && is_string( $decoded['sizeSlug'] ) ) {
+							$attrs['sizeSlug'] = sanitize_key( $decoded['sizeSlug'] );
+						}
+						if ( isset( $decoded['align'] ) && in_array( $decoded['align'], array( 'left', 'center', 'right', 'wide', 'full' ), true ) ) {
+							$attrs['align'] = $decoded['align'];
+						}
+						if ( isset( $decoded['textAlign'] ) && in_array( $decoded['textAlign'], array( 'left', 'center', 'right' ), true ) ) {
+							$attrs['textAlign'] = $decoded['textAlign'];
+						}
+					}
+				}
+				$attr_text = $attrs ? ' ' . wp_json_encode( $attrs ) : '';
+				if ( '/' === $matches[4] ) {
+					return '<!-- wp:' . $name . $attr_text . ' /-->';
+				}
+				return '<!-- wp:' . $name . $attr_text . ' -->';
+			},
+			$content
+		);
+		if ( ! is_string( $content ) ) {
+			return '';
+		}
+
+		return wp_kses_post( $content );
+	}
+
+	private static function resolve_categories( $slugs ) {
+		if ( ! is_array( $slugs ) || empty( $slugs ) ) {
+			return self::error( 'rdp_no_category', __( 'At least one existing category slug is required.', 'royal-draft-publisher' ), 422 );
+		}
+		$ids     = array();
+		$missing = array();
+		foreach ( array_slice( $slugs, 0, 10 ) as $slug ) {
+			$slug = is_scalar( $slug ) ? sanitize_title( (string) $slug ) : '';
+			$term = '' !== $slug ? get_term_by( 'slug', $slug, 'category' ) : false;
+			if ( $term ) {
+				$ids[] = (int) $term->term_id;
+			} else {
+				$missing[] = $slug;
+			}
+		}
+		if ( $missing ) {
+			return self::error(
+				'rdp_category_not_found',
+				__( 'These categories do not exist on the site. Create them in WordPress first.', 'royal-draft-publisher' ),
+				422,
+				array( 'missing_categories' => $missing )
+			);
+		}
+		return array_values( array_unique( $ids ) );
+	}
+
+	private static function resolve_tags( $names ) {
+		$ids = array();
+		if ( ! is_array( $names ) ) {
+			return $ids;
+		}
+		foreach ( array_slice( $names, 0, 20 ) as $name ) {
+			$name = is_scalar( $name ) ? sanitize_text_field( (string) $name ) : '';
+			if ( '' === $name || mb_strlen( $name ) > 100 ) {
+				continue;
+			}
+			$term = term_exists( $name, 'post_tag' );
+			if ( ! $term ) {
+				$term = wp_insert_term( $name, 'post_tag' );
+			}
+			if ( is_array( $term ) && ! empty( $term['term_id'] ) ) {
+				$ids[] = (int) $term['term_id'];
+			}
+		}
+		return array_values( array_unique( $ids ) );
+	}
+
+	private static function validate_featured_image( $media_id, $slug ) {
+		$media_id = absint( $media_id );
+		if ( ! $media_id ) {
+			return true;
+		}
+		$attachment = get_post( $media_id );
+		if ( ! $attachment || 'attachment' !== $attachment->post_type || 0 !== strpos( (string) $attachment->post_mime_type, 'image/' ) ) {
+			return self::error( 'rdp_invalid_featured_image', __( 'Featured media ID is not an image in the media library.', 'royal-draft-publisher' ), 422 );
+		}
+		$file = get_attached_file( $media_id );
+		$base = $file ? pathinfo( basename( $file ), PATHINFO_FILENAME ) : '';
+		if ( $base !== $slug ) {
+			return self::error(
+				'rdp_featured_filename_mismatch',
+				__( 'Featured image filename must be exactly the same as the post slug.', 'royal-draft-publisher' ),
+				422,
+				array( 'expected_filename_base' => $slug, 'actual_filename' => $file ? basename( $file ) : '' )
+			);
+		}
+		return true;
+	}
+
+	private static function apply_seo( $post_id, $request ) {
+		$fields = array(
+			'seo_title'        => sanitize_text_field( self::str_param( $request, 'seo_title' ) ),
+			'meta_description' => sanitize_textarea_field( self::str_param( $request, 'meta_description' ) ),
+			'focus_keyword'    => sanitize_text_field( self::str_param( $request, 'focus_keyword' ) ),
+		);
+		$provided = array();
+		foreach ( $fields as $key => $value ) {
+			if ( null !== $request->get_param( $key ) && '' !== $value ) {
+				$provided[ $key ] = $value;
+			}
+		}
+		$plugin = self::seo_plugin();
+		if ( empty( $provided ) ) {
+			return array( 'plugin' => $plugin, 'written' => array(), 'warning' => null );
+		}
+		if ( 'none' === $plugin ) {
+			return array(
+				'plugin'  => $plugin,
+				'written' => array(),
+				'warning' => __( 'No supported SEO plugin was detected, so SEO fields were not saved.', 'royal-draft-publisher' ),
+			);
+		}
+		$map = ( 'rank-math' === $plugin )
+			? array(
+				'seo_title'        => 'rank_math_title',
+				'meta_description' => 'rank_math_description',
+				'focus_keyword'    => 'rank_math_focus_keyword',
+			)
+			: array(
+				'seo_title'        => '_yoast_wpseo_title',
+				'meta_description' => '_yoast_wpseo_metadesc',
+				'focus_keyword'    => '_yoast_wpseo_focuskw',
+			);
+		$written = array();
+		foreach ( $provided as $key => $value ) {
+			update_post_meta( $post_id, $map[ $key ], wp_slash( $value ) );
+			$written[] = $key;
+		}
+		return array( 'plugin' => $plugin, 'written' => $written, 'warning' => null );
+	}
+
+	private static function read_seo( $post_id ) {
+		$plugin = self::seo_plugin();
+		if ( 'rank-math' === $plugin ) {
+			return array(
+				'plugin'           => $plugin,
+				'seo_title'        => (string) get_post_meta( $post_id, 'rank_math_title', true ),
+				'meta_description' => (string) get_post_meta( $post_id, 'rank_math_description', true ),
+				'focus_keyword'    => (string) get_post_meta( $post_id, 'rank_math_focus_keyword', true ),
+			);
+		}
+		if ( 'yoast' === $plugin ) {
+			return array(
+				'plugin'           => $plugin,
+				'seo_title'        => (string) get_post_meta( $post_id, '_yoast_wpseo_title', true ),
+				'meta_description' => (string) get_post_meta( $post_id, '_yoast_wpseo_metadesc', true ),
+				'focus_keyword'    => (string) get_post_meta( $post_id, '_yoast_wpseo_focuskw', true ),
+			);
+		}
+		return array( 'plugin' => $plugin, 'seo_title' => '', 'meta_description' => '', 'focus_keyword' => '' );
+	}
+
+	private static function post_summary( $post ) {
+		$categories = array();
+		foreach ( get_the_category( $post->ID ) as $term ) {
+			$categories[] = array( 'id' => $term->term_id, 'name' => $term->name, 'slug' => $term->slug );
+		}
+		$tags = array();
+		$tag_terms = get_the_tags( $post->ID );
+		if ( $tag_terms ) {
+			foreach ( $tag_terms as $term ) {
+				$tags[] = $term->name;
+			}
+		}
+		$thumbnail_id = (int) get_post_thumbnail_id( $post->ID );
+		$plain        = trim( wp_strip_all_tags( $post->post_content ) );
+		$words        = '' === $plain ? 0 : count( preg_split( '/\s+/u', $plain ) );
+
+		return array(
+			'id'             => $post->ID,
+			'title'          => $post->post_title,
+			'slug'           => $post->post_name,
+			'status'         => $post->post_status,
+			'author_id'      => (int) $post->post_author,
+			'excerpt'        => $post->post_excerpt,
+			'categories'     => $categories,
+			'tags'           => $tags,
+			'featured_media' => $thumbnail_id ? self::media_summary( $thumbnail_id ) : null,
+			'seo'            => self::read_seo( $post->ID ),
+			'content_length' => mb_strlen( $post->post_content ),
+			'word_count'     => $words,
+			'modified'       => $post->post_modified,
+			'link'           => get_permalink( $post ),
+			'preview_link'   => get_preview_post_link( $post ),
+			'edit_link'      => get_edit_post_link( $post->ID, 'raw' ),
+		);
+	}
+
+	private static function validate_slug( $slug ) {
+		if ( ! is_string( $slug ) || 1 !== preg_match( '/^[a-z0-9]+(?:-[a-z0-9]+)*$/', $slug ) || strlen( $slug ) > 200 ) {
+			return self::error( 'rdp_invalid_slug', __( 'Slug must be lowercase letters, numbers and single dashes only.', 'royal-draft-publisher' ), 422 );
+		}
+		return true;
+	}
+
+	public static function route_create_post( $request ) {
+		$settings   = self::settings();
+		$request_id = self::str_param( $request, 'client_request_id' );
+		if ( ! self::valid_request_id( $request_id ) ) {
+			return self::error( 'rdp_invalid_request_id', __( 'A client_request_id of 8-128 letters, numbers, dashes or underscores is required.', 'royal-draft-publisher' ), 422 );
+		}
+		$existing = self::find_by_request_id( $request_id, 'post' );
+		if ( $existing ) {
+			return self::ok( array( 'post' => self::post_summary( $existing ), 'idempotent' => true ) );
+		}
+
+		$status = $request->get_param( 'status' );
+		if ( null !== $status && 'draft' !== $status ) {
+			return self::error( 'rdp_status_not_allowed', __( 'This API can only create drafts.', 'royal-draft-publisher' ), 422 );
+		}
+
+		$title   = sanitize_text_field( self::str_param( $request, 'title' ) );
+		$content = self::str_param( $request, 'content' );
+		$slug    = self::str_param( $request, 'slug' );
+		$excerpt = sanitize_textarea_field( self::str_param( $request, 'excerpt' ) );
+
+		if ( '' === $title || mb_strlen( $title ) > 300 ) {
+			return self::error( 'rdp_invalid_title', __( 'A title of up to 300 characters is required.', 'royal-draft-publisher' ), 422 );
+		}
+		if ( '' === trim( $content ) || mb_strlen( $content ) > 500000 ) {
+			return self::error( 'rdp_invalid_content', __( 'Content is required and must be under 500,000 characters.', 'royal-draft-publisher' ), 422 );
+		}
+		$slug_check = self::validate_slug( $slug );
+		if ( is_wp_error( $slug_check ) ) {
+			return $slug_check;
+		}
+
+		$conflicts = self::find_posts_by_slug( $slug );
+		if ( $conflicts ) {
+			self::log( 'create_draft', 'slug_conflict', $conflicts[0]->ID, $slug );
+			return self::error(
+				'rdp_slug_conflict',
+				__( 'A post with this slug already exists.', 'royal-draft-publisher' ),
+				409,
+				array( 'existing_post' => self::post_summary( $conflicts[0] ) )
+			);
+		}
+
+		$category_ids = self::resolve_categories( $request->get_param( 'category_slugs' ) );
+		if ( is_wp_error( $category_ids ) ) {
+			return $category_ids;
+		}
+
+		$featured_id    = absint( $request->get_param( 'featured_media_id' ) );
+		$featured_check = self::validate_featured_image( $featured_id, $slug );
+		if ( is_wp_error( $featured_check ) ) {
+			return $featured_check;
+		}
+
+		$post_id = wp_insert_post( wp_slash( array(
+			'post_type'     => 'post',
+			'post_status'   => 'draft',
+			'post_author'   => (int) $settings['author_id'],
+			'post_title'    => $title,
+			'post_name'     => $slug,
+			'post_content'  => self::sanitize_content( $content ),
+			'post_excerpt'  => $excerpt,
+			'post_category' => $category_ids,
+		) ), true );
+
+		if ( is_wp_error( $post_id ) || ! $post_id ) {
+			return self::error( 'rdp_create_failed', __( 'The draft could not be created.', 'royal-draft-publisher' ), 500 );
+		}
+
+		$tag_ids = self::resolve_tags( $request->get_param( 'tags' ) );
+		if ( $tag_ids ) {
+			wp_set_post_terms( $post_id, $tag_ids, 'post_tag', false );
+		}
+		if ( $featured_id ) {
+			set_post_thumbnail( $post_id, $featured_id );
+		}
+		update_post_meta( $post_id, '_rdp_client_request_id', $request_id );
+		update_post_meta( $post_id, '_rdp_source', 'royal-draft-publisher' );
+		$seo = self::apply_seo( $post_id, $request );
+
+		self::log( 'create_draft', 'success', $post_id, $slug );
+		return self::ok( array(
+			'post'       => self::post_summary( get_post( $post_id ) ),
+			'seo'        => $seo,
+			'idempotent' => false,
+		), 201 );
+	}
+
+	public static function route_get_post( $request ) {
+		$post = get_post( absint( $request['id'] ) );
+		if ( ! $post || 'post' !== $post->post_type || ! in_array( $post->post_status, array( 'draft', 'pending', 'publish', 'future' ), true ) ) {
+			return self::error( 'rdp_post_not_found', __( 'Post not found.', 'royal-draft-publisher' ), 404 );
+		}
+		return self::ok( array( 'post' => self::post_summary( $post ) ) );
+	}
+
+	public static function route_update_post( $request ) {
+		$post = get_post( absint( $request['id'] ) );
+		if ( ! $post || 'post' !== $post->post_type ) {
+			return self::error( 'rdp_post_not_found', __( 'Post not found.', 'royal-draft-publisher' ), 404 );
+		}
+		if ( 'draft' !== $post->post_status ) {
+			return self::error(
+				'rdp_not_draft',
+				__( 'This API can only update drafts.', 'royal-draft-publisher' ),
+				409,
+				array( 'current_status' => $post->post_status )
+			);
+		}
+		$status = $request->get_param( 'status' );
+		if ( null !== $status && 'draft' !== $status ) {
+			return self::error( 'rdp_status_not_allowed', __( 'This API can only keep posts as drafts.', 'royal-draft-publisher' ), 422 );
+		}
+
+		$update   = array( 'ID' => $post->ID, 'post_status' => 'draft' );
+		$has_work = false;
+
+		if ( null !== $request->get_param( 'title' ) ) {
+			$title = sanitize_text_field( self::str_param( $request, 'title' ) );
+			if ( '' === $title || mb_strlen( $title ) > 300 ) {
+				return self::error( 'rdp_invalid_title', __( 'Title must be 1-300 characters.', 'royal-draft-publisher' ), 422 );
+			}
+			$update['post_title'] = $title;
+			$has_work = true;
+		}
+		if ( null !== $request->get_param( 'content' ) ) {
+			$content = self::str_param( $request, 'content' );
+			if ( '' === trim( $content ) || mb_strlen( $content ) > 500000 ) {
+				return self::error( 'rdp_invalid_content', __( 'Content must be non-empty and under 500,000 characters.', 'royal-draft-publisher' ), 422 );
+			}
+			$update['post_content'] = self::sanitize_content( $content );
+			$has_work = true;
+		}
+		if ( null !== $request->get_param( 'excerpt' ) ) {
+			$update['post_excerpt'] = sanitize_textarea_field( self::str_param( $request, 'excerpt' ) );
+			$has_work = true;
+		}
+
+		$final_slug = $post->post_name;
+		if ( null !== $request->get_param( 'slug' ) ) {
+			$final_slug  = self::str_param( $request, 'slug' );
+			$slug_check  = self::validate_slug( $final_slug );
+			if ( is_wp_error( $slug_check ) ) {
+				return $slug_check;
+			}
+			$conflicts = self::find_posts_by_slug( $final_slug, $post->ID );
+			if ( $conflicts ) {
+				return self::error(
+					'rdp_slug_conflict',
+					__( 'A post with this slug already exists.', 'royal-draft-publisher' ),
+					409,
+					array( 'existing_post' => self::post_summary( $conflicts[0] ) )
+				);
+			}
+			$update['post_name'] = $final_slug;
+			$has_work = true;
+		}
+
+		$category_ids = null;
+		if ( null !== $request->get_param( 'category_slugs' ) ) {
+			$category_ids = self::resolve_categories( $request->get_param( 'category_slugs' ) );
+			if ( is_wp_error( $category_ids ) ) {
+				return $category_ids;
+			}
+			$has_work = true;
+		}
+
+		$featured_provided = null !== $request->get_param( 'featured_media_id' );
+		$final_featured    = $featured_provided ? absint( $request->get_param( 'featured_media_id' ) ) : (int) get_post_thumbnail_id( $post->ID );
+		$featured_check    = self::validate_featured_image( $final_featured, $final_slug );
+		if ( is_wp_error( $featured_check ) ) {
+			return $featured_check;
+		}
+		if ( $featured_provided ) {
+			$has_work = true;
+		}
+		if ( null !== $request->get_param( 'tags' ) ) {
+			$has_work = true;
+		}
+		foreach ( array( 'seo_title', 'meta_description', 'focus_keyword' ) as $seo_field ) {
+			if ( null !== $request->get_param( $seo_field ) ) {
+				$has_work = true;
+			}
+		}
+		if ( ! $has_work ) {
+			return self::error( 'rdp_nothing_to_update', __( 'No updatable fields were provided.', 'royal-draft-publisher' ), 422 );
+		}
+
+		$result = wp_update_post( wp_slash( $update ), true );
+		if ( is_wp_error( $result ) || ! $result ) {
+			return self::error( 'rdp_update_failed', __( 'The draft could not be updated.', 'royal-draft-publisher' ), 500 );
+		}
+		if ( null !== $category_ids ) {
+			wp_set_post_terms( $post->ID, $category_ids, 'category', false );
+		}
+		if ( null !== $request->get_param( 'tags' ) ) {
+			wp_set_post_terms( $post->ID, self::resolve_tags( $request->get_param( 'tags' ) ), 'post_tag', false );
+		}
+		if ( $featured_provided ) {
+			if ( $final_featured ) {
+				set_post_thumbnail( $post->ID, $final_featured );
+			} else {
+				delete_post_thumbnail( $post->ID );
+			}
+		}
+		$seo = self::apply_seo( $post->ID, $request );
+
+		self::log( 'update_draft', 'success', $post->ID, $final_slug );
+		return self::ok( array(
+			'post' => self::post_summary( get_post( $post->ID ) ),
+			'seo'  => $seo,
+		) );
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Logging (never stores the key or post content)
+	 * ------------------------------------------------------------------- */
+
+	private static function log( $action, $result, $object_id, $slug ) {
+		$log = get_option( RDP_LOG_OPTION, array() );
+		if ( ! is_array( $log ) ) {
+			$log = array();
+		}
+		array_unshift( $log, array(
+			'time'      => current_time( 'mysql' ),
+			'action'    => sanitize_key( $action ),
+			'result'    => sanitize_key( $result ),
+			'object_id' => (int) $object_id,
+			'slug'      => sanitize_text_field( (string) $slug ),
+			'ip_hash'   => substr( hash( 'sha256', self::client_ip() ), 0, 12 ),
+		) );
+		update_option( RDP_LOG_OPTION, array_slice( $log, 0, 50 ), false );
+	}
+}
+
+register_activation_hook( __FILE__, array( 'Royal_Draft_Publisher', 'activate' ) );
+Royal_Draft_Publisher::init();

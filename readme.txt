@@ -1,0 +1,78 @@
+=== Royal Draft Publisher ===
+Contributors: royaltechnologies
+Tags: rest api, draft, publishing, api key
+Requires at least: 6.0
+Tested up to: 7.1
+Requires PHP: 7.4
+Stable tag: 1.0.0
+License: GPLv2 or later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
+
+Private, draft-only API for creating WordPress draft posts and uploading images with a scoped API key.
+
+== Description ==
+
+Royal Draft Publisher lets an authorized external tool create and update **draft** posts and upload images through the WordPress REST API, without a browser login.
+
+Security by design:
+
+* Draft-only: there is no publish endpoint and no delete endpoint.
+* The API key is shown once; only a SHA-256 hash is stored.
+* HTTPS is required. The key is sent in a header, never in the URL.
+* Failed attempts are rate limited; overall use is limited to 120 requests per hour.
+* Drafts are created as one fixed author user (a dedicated Editor is recommended).
+* Categories must already exist; tags may be created.
+* Featured image filename must exactly match the post slug.
+* Image uploads are JPG, PNG or WebP only, with a size limit, and an existing filename is a conflict instead of a silent rename.
+* A request log records time, action, result and object ID — never the key or post content.
+* Revoking/deleting the key, disabling the API, or deactivating the plugin stops access immediately.
+* Built-in GitHub Releases auto-updater keeps WordPress installations up to date from `Royal-Technologies/royal-draft-publisher`.
+
+SEO fields (SEO title, meta description, focus keyword) are written when Rank Math or Yoast SEO is active. If neither is detected, the API returns a warning instead of pretending they were saved.
+
+== Installation ==
+
+1. Upload the plugin ZIP in Plugins > Add New > Upload Plugin, then activate it.
+2. Create a dedicated Editor user for API drafts (recommended).
+3. Go to Settings > Royal Draft Publisher, choose that Editor as the draft author, and save.
+4. Click "Generate API key" and copy the key immediately from the popup. It is shown only once.
+5. Paste the key into your tool's secure connect page. Never send it in chat or email.
+
+== API ==
+
+Base: `/wp-json/royal-draft/v1/`
+
+Send the key as `X-RDP-API-Key: <key>` or `Authorization: Bearer <key>`.
+
+* `GET /ping` — verify key, site, author, SEO plugin and limits.
+* `GET /categories` — list existing categories.
+* `GET /check-slug?slug=...` — check whether a slug is already used.
+* `POST /media` — multipart upload, field `file`; optional `alt_text`, `title`, `caption`, `purpose` (`featured` or `inline`), `client_request_id`.
+* `POST /posts` — JSON: `title`, `content`, `slug`, `category_slugs`, `client_request_id` required; optional `excerpt`, `tags`, `featured_media_id`, `seo_title`, `meta_description`, `focus_keyword`. Status is always forced to draft.
+* `GET /posts/{id}` — draft/post summary for verification.
+* `POST /posts/{id}` — update a draft only. Published posts cannot be changed.
+
+`client_request_id` makes retries safe: repeating a create request with the same ID returns the original draft instead of creating a duplicate.
+
+== Frequently Asked Questions ==
+
+= Can the API publish a post? =
+
+No. Version 1 is draft-only. A person reviews and publishes each draft in WordPress.
+
+= What happens if the key leaks? =
+
+Go to Settings > Royal Draft Publisher and delete or rotate the key. The old key stops working immediately. The key could only create/update drafts and upload images; it cannot publish, delete, or change site settings.
+
+= Why do I get an HTTPS error? =
+
+The API only works over HTTPS. Make sure the site URL uses https:// and the certificate is valid.
+
+= Why do I get a filename conflict? =
+
+An image with the exact same filename already exists. The plugin never renames uploads silently, so featured image filenames stay exactly equal to the post slug.
+
+== Changelog ==
+
+= 1.0.0 =
+* First release: draft-only post creation/update, image upload, slug/category checks, Rank Math and Yoast SEO fields, hashed API key with rate limiting and request log.

@@ -1,0 +1,26 @@
+# OS / System
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+
+# IDE
+.vscode/
+
+# Build & Dist
+/build_dir/
+/dist/
+*.zip
+*.bak
+*.tmp
+
+# Dependencies / Env
+.env
+node_modules/
+/vendor/
+
+# AI Agent Rules & Local Instructions
+AGENTS.md
+GEMINI.md
+INSTRUCTIONS.md
+.agents/
