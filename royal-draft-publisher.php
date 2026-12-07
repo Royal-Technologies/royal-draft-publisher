@@ -4,7 +4,7 @@
  * Plugin URI:        https://github.com/Royal-Technologies/royal-draft-publisher
  * Update URI:        https://github.com/Royal-Technologies/royal-draft-publisher
  * Description:       Private, draft-only API for creating WordPress draft posts and uploading featured images with a scoped API key. No publish or delete endpoint.
- * Version:           1.0.0
+ * Version:           26.12.07
  * Author:            Royal Technologies
  * Author URI:        https://www.royaltechbd.com/
  * License:           GPL-2.0-or-later
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'RDP_VERSION', '1.0.0' );
+define( 'RDP_VERSION', '26.12.07' );
 define( 'RDP_FILE', __FILE__ );
 define( 'RDP_OPTION', 'rdp_settings' );
 define( 'RDP_LOG_OPTION', 'rdp_log' );
@@ -195,14 +195,24 @@ final class Royal_Draft_Publisher {
 					'apiBaseLabel'       => __( 'API Base:', 'royal-draft-publisher' ),
 					'rotateConfirmTitle' => __( 'Rotate API Key?', 'royal-draft-publisher' ),
 					'rotateConfirmText'  => __( 'Generating a new key immediately deletes and invalidates the previous key. Any connected tool using the old key will stop working.', 'royal-draft-publisher' ),
+					'rotateProgressText' => __( 'Invalidating previous key and generating a new secure API key...', 'royal-draft-publisher' ),
 					'rotateConfirmBtn'   => __( 'Yes, generate new key', 'royal-draft-publisher' ),
+					'generatingKeyTitle' => __( 'Generating API Key...', 'royal-draft-publisher' ),
+					'generatingKeyText'  => __( 'Creating a new 192-bit API key and storing its SHA-256 hash...', 'royal-draft-publisher' ),
 					'revokeConfirmTitle' => __( 'Delete API Key?', 'royal-draft-publisher' ),
 					'revokeConfirmText'  => __( 'This permanently deletes the existing API key and stops all API access immediately.', 'royal-draft-publisher' ),
+					'revokeProgressText' => __( 'Deleting API key hash and stopping API access...', 'royal-draft-publisher' ),
 					'revokeConfirmBtn'   => __( 'Yes, delete key', 'royal-draft-publisher' ),
+					'revokeDoneTitle'    => __( 'API Key Deleted', 'royal-draft-publisher' ),
+					'revokeDoneText'     => __( 'The previous API key has been permanently deleted and API access is now stopped.', 'royal-draft-publisher' ),
 					'clearLogConfirmTitle' => __( 'Clear Activity Log?', 'royal-draft-publisher' ),
 					'clearLogConfirmText'  => __( 'This removes the stored recent API activity history from this page.', 'royal-draft-publisher' ),
+					'clearLogProgressText' => __( 'Clearing stored API activity log...', 'royal-draft-publisher' ),
 					'clearLogConfirmBtn'   => __( 'Yes, clear log', 'royal-draft-publisher' ),
-					'cancel'             => __( 'Cancel', 'royal-draft-publisher' ),
+					'clearLogDoneTitle'    => __( 'Activity Log Cleared', 'royal-draft-publisher' ),
+					'clearLogDoneText'     => __( 'Recent API activity history has been cleared.', 'royal-draft-publisher' ),
+					'ok'                   => __( 'OK', 'royal-draft-publisher' ),
+					'cancel'               => __( 'Cancel', 'royal-draft-publisher' ),
 				),
 			)
 		);

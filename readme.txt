@@ -4,7 +4,7 @@ Tags: rest api, draft, publishing, api key
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.0
+Stable tag: 26.12.07
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -73,6 +73,10 @@ The API only works over HTTPS. Make sure the site URL uses https:// and the cert
 An image with the exact same filename already exists. The plugin never renames uploads silently, so featured image filenames stay exactly equal to the post slug.
 
 == Changelog ==
+
+= 26.12.07 =
+* Feature: Modernized Settings > Royal Draft Publisher UI with same-page AJAX actions, SweetAlert2 progress & one-time API key reveal popups, one-click Delete API key, Clear log, and GitHub Releases auto-updater.
+* Fix: Prevented `rest_send_allow_header()` from counting single REST requests multiple times against rate limits, switched hourly budget to fixed UTC hour buckets, added `wp_slash()` before post/media/meta writes, disallowed dots in media filename stems, and improved attachment filename conflict queries.
 
 = 1.0.0 =
 * First release: draft-only post creation/update, image upload, slug/category checks, Rank Math and Yoast SEO fields, hashed API key with rate limiting and request log.

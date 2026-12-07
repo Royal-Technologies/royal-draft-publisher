@@ -72,7 +72,7 @@ class Royal_Draft_Publisher_Updater {
 		}
 
 		$plugin_data = get_plugin_data( $this->plugin_file );
-		return ! empty( $plugin_data['Version'] ) ? (string) $plugin_data['Version'] : '1.0.0';
+		return ! empty( $plugin_data['Version'] ) ? (string) $plugin_data['Version'] : '26.12.07';
 	}
 
 	/**

@@ -1,5 +1,5 @@
 {
-    "version": "1.0.0",
+    "version": "26.12.07",
     "homepage": "https://github.com/Royal-Technologies/royal-draft-publisher",
     "download_url": "https://github.com/Royal-Technologies/royal-draft-publisher/releases/latest/download/royal-draft-publisher.zip",
     "requires": "6.0",
@@ -9,6 +9,6 @@
     "sections": {
         "description": "<p><strong>Royal Draft Publisher</strong> is a free, draft-only WordPress REST API plugin by Royal Technologies. It lets an authorized external tool create and update draft posts and upload JPG/PNG/WebP images using a scoped, SHA-256 hashed API key — with no publish or delete endpoints.</p>",
         "installation": "<ol><li>Download <code>royal-draft-publisher.zip</code> from <a href=\"https://github.com/Royal-Technologies/royal-draft-publisher/releases\" target=\"_blank\">GitHub Releases</a>.</li><li>Go to <strong>WordPress Admin &rarr; Plugins &rarr; Add New &rarr; Upload Plugin</strong>, upload the ZIP, and activate.</li><li>Create a dedicated <strong>Editor</strong> user (e.g. <code>royal-draft</code>), select it under <strong>Settings &rarr; Royal Draft Publisher</strong>, and generate your API key.</li></ol>",
-        "changelog": "<ul><li><strong>1.0.0</strong> (2026-12-07)<ul><li>Draft-only REST API endpoints for posts and image uploads with idempotent <code>client_request_id</code>, slug/filename checks, and Rank Math / Yoast SEO support.</li><li>Modern settings UI with same-page SweetAlert2 API key reveal, key rotation, and one-click key deletion.</li><li>Fixed per-request rate limiting, UTC hourly budget window, <code>wp_slash()</code> handling, and GitHub Releases auto-updater.</li></ul></li></ul>"
+        "changelog": "<ul><li><strong>26.12.07</strong> (2026-12-07)<ul><li><strong>Feature:</strong> Modernized Settings &rarr; Royal Draft Publisher UI with same-page AJAX actions, SweetAlert2 live progress &amp; one-time key reveal popups, one-click Delete API key, Clear Activity Log, and built-in GitHub Releases auto-updater.</li><li><strong>Fix:</strong> Prevented <code>rest_send_allow_header()</code> from double/triple counting single REST requests against rate limits, switched hourly budget to fixed UTC hour buckets, added <code>wp_slash()</code> for post/media/SEO meta writes, disallowed dots in media filename stems, and fixed exact basename attachment conflict checks.</li></ul></li><li><strong>1.0.0</strong> (2026-12-07)<ul><li>Initial release: draft-only REST API endpoints for posts and image uploads with idempotent <code>client_request_id</code>, slug/filename checks, and Rank Math / Yoast SEO support.</li></ul></li></ul>"
     }
 }

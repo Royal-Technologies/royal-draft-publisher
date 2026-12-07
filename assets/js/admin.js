@@ -384,14 +384,100 @@
 		});
 	}
 
-	function runGenerateKey() {
-		var orig = generateBtn ? generateBtn.innerHTML : '';
-		setBtnLoading(generateBtn, true, i18n.generating || 'Generating...');
+	function confirmWithProgress(opts) {
+		if (!hasSwal()) {
+			if (window.confirm(opts.text)) {
+				opts.fallbackRun();
+			}
+			return;
+		}
 
-		postAjax('rdp_generate_key', {
+		var desc = document.createElement('p');
+		desc.className = 'rdp-swal-confirm-text';
+		desc.textContent = opts.text;
+
+		Swal.fire({
+			icon: 'warning',
+			title: opts.title,
+			html: desc,
+			showCancelButton: true,
+			confirmButtonText: opts.confirmText,
+			cancelButtonText: i18n.cancel || 'Cancel',
+			confirmButtonColor: opts.confirmColor || '#4f46e5',
+			cancelButtonColor: '#64748b',
+			showLoaderOnConfirm: true,
+			allowOutsideClick: function () {
+				return !Swal.isLoading();
+			},
+			allowEscapeKey: function () {
+				return !Swal.isLoading();
+			},
+			customClass: { popup: 'rdp-swal-popup' },
+			preConfirm: function () {
+				desc.className = 'rdp-swal-progress-text';
+				desc.textContent = opts.progressText;
+				return opts.run().catch(function (err) {
+					desc.className = 'rdp-swal-confirm-text';
+					desc.textContent = opts.text;
+					Swal.showValidationMessage(err.message || i18n.requestFailed || 'Something went wrong.');
+					return false;
+				});
+			}
+		}).then(function (res) {
+			if (res.isConfirmed && res.value) {
+				opts.onSuccess(res.value);
+			}
+		});
+	}
+
+	function showDonePopup(title, text) {
+		if (!hasSwal()) {
+			return;
+		}
+		Swal.fire({
+			icon: 'success',
+			title: title,
+			text: text,
+			confirmButtonText: i18n.ok || 'OK',
+			confirmButtonColor: '#4f46e5',
+			timer: 2600,
+			timerProgressBar: true,
+			customClass: { popup: 'rdp-swal-popup' }
+		});
+	}
+
+	function requestGenerateKey() {
+		return postAjax('rdp_generate_key', {
 			author_id: authorSelect ? authorSelect.value : '0'
 		}).then(function (data) {
 			updateHeroAndKeyUi(data);
+			return data;
+		});
+	}
+
+	function runGenerateKeyDirect() {
+		var orig = generateBtn ? generateBtn.innerHTML : '';
+		setBtnLoading(generateBtn, true, i18n.generating || 'Generating...');
+
+		if (hasSwal()) {
+			var status = document.createElement('p');
+			status.className = 'rdp-swal-progress-text';
+			status.textContent = i18n.generatingKeyText || 'Creating a new 192-bit API key and storing its SHA-256 hash...';
+
+			Swal.fire({
+				title: i18n.generatingKeyTitle || 'Generating API Key...',
+				html: status,
+				allowOutsideClick: false,
+				allowEscapeKey: false,
+				showConfirmButton: false,
+				customClass: { popup: 'rdp-swal-popup' },
+				didOpen: function () {
+					Swal.showLoading();
+				}
+			});
+		}
+
+		requestGenerateKey().then(function (data) {
 			showGeneratedKeyModal(data.key, data.api_base);
 		}).catch(function (err) {
 			showError(err.message);
@@ -403,34 +489,37 @@
 	if (generateBtn) {
 		generateBtn.addEventListener('click', function () {
 			if (!state.hasKey || !hasSwal()) {
-				runGenerateKey();
+				runGenerateKeyDirect();
 				return;
 			}
-			Swal.fire({
-				icon: 'warning',
+			confirmWithProgress({
 				title: i18n.rotateConfirmTitle || 'Rotate API Key?',
-				text: i18n.rotateConfirmText || 'Generating a new key will immediately invalidate the current key. Any connected tool using the old key will stop working.',
-				showCancelButton: true,
-				confirmButtonText: i18n.rotateConfirmBtn || 'Yes, generate new key',
-				cancelButtonText: i18n.cancel || 'Cancel',
-				confirmButtonColor: '#4f46e5',
-				cancelButtonColor: '#64748b',
-				customClass: { popup: 'rdp-swal-popup' }
-			}).then(function (res) {
-				if (res.isConfirmed) {
-					runGenerateKey();
+				text: i18n.rotateConfirmText || 'Generating a new key immediately deletes and invalidates the previous key. Any connected tool using the old key will stop working.',
+				progressText: i18n.rotateProgressText || 'Invalidating previous key and generating a new secure API key...',
+				confirmText: i18n.rotateConfirmBtn || 'Yes, generate new key',
+				confirmColor: '#4f46e5',
+				run: requestGenerateKey,
+				fallbackRun: runGenerateKeyDirect,
+				onSuccess: function (data) {
+					showGeneratedKeyModal(data.key, data.api_base);
 				}
 			});
 		});
 	}
 
-	function runRevokeKey() {
-		var orig = revokeBtn ? revokeBtn.innerHTML : '';
-		setBtnLoading(revokeBtn, true, i18n.revoking || 'Revoking...');
-
-		postAjax('rdp_revoke_key', {}).then(function (data) {
+	function requestRevokeKey() {
+		return postAjax('rdp_revoke_key', {}).then(function (data) {
 			updateHeroAndKeyUi(data);
-			showToast('info', data.message || i18n.revoked || 'API key revoked.');
+			return data;
+		});
+	}
+
+	function runRevokeKeyFallback() {
+		var orig = revokeBtn ? revokeBtn.innerHTML : '';
+		setBtnLoading(revokeBtn, true, i18n.revoking || 'Deleting...');
+
+		requestRevokeKey().then(function (data) {
+			showToast('info', data.message || i18n.revoked || 'Previous API key deleted.');
 		}).catch(function (err) {
 			showError(err.message);
 		}).finally(function () {
@@ -440,36 +529,36 @@
 
 	if (revokeBtn) {
 		revokeBtn.addEventListener('click', function () {
-			if (!hasSwal()) {
-				if (window.confirm(i18n.revokeConfirmText || 'Delete the existing API key now?')) {
-					runRevokeKey();
-				}
-				return;
-			}
-			Swal.fire({
-				icon: 'warning',
+			confirmWithProgress({
 				title: i18n.revokeConfirmTitle || 'Delete API Key?',
 				text: i18n.revokeConfirmText || 'This permanently deletes the existing API key and stops all API access immediately.',
-				showCancelButton: true,
-				confirmButtonText: i18n.revokeConfirmBtn || 'Yes, delete key',
-				cancelButtonText: i18n.cancel || 'Cancel',
-				confirmButtonColor: '#dc2626',
-				cancelButtonColor: '#64748b',
-				customClass: { popup: 'rdp-swal-popup' }
-			}).then(function (res) {
-				if (res.isConfirmed) {
-					runRevokeKey();
+				progressText: i18n.revokeProgressText || 'Deleting API key hash and stopping API access...',
+				confirmText: i18n.revokeConfirmBtn || 'Yes, delete key',
+				confirmColor: '#dc2626',
+				run: requestRevokeKey,
+				fallbackRun: runRevokeKeyFallback,
+				onSuccess: function (data) {
+					showDonePopup(
+						i18n.revokeDoneTitle || 'API Key Deleted',
+						data.message || i18n.revokeDoneText || 'The previous API key has been permanently deleted and API access is now stopped.'
+					);
 				}
 			});
 		});
 	}
 
-	function runClearLog() {
+	function requestClearLog() {
+		return postAjax('rdp_clear_log', {}).then(function (data) {
+			renderLogRows([]);
+			return data;
+		});
+	}
+
+	function runClearLogFallback() {
 		var orig = clearLogBtn ? clearLogBtn.innerHTML : '';
 		setBtnLoading(clearLogBtn, true, i18n.clearingLog || 'Clearing...');
 
-		postAjax('rdp_clear_log', {}).then(function (data) {
-			renderLogRows([]);
+		requestClearLog().then(function (data) {
 			showToast('success', data.message || i18n.logCleared || 'Activity log cleared.');
 		}).catch(function (err) {
 			showError(err.message);
@@ -480,25 +569,19 @@
 
 	if (clearLogBtn) {
 		clearLogBtn.addEventListener('click', function () {
-			if (!hasSwal()) {
-				if (window.confirm(i18n.clearLogConfirmText || 'Clear recent API activity log?')) {
-					runClearLog();
-				}
-				return;
-			}
-			Swal.fire({
-				icon: 'warning',
+			confirmWithProgress({
 				title: i18n.clearLogConfirmTitle || 'Clear Activity Log?',
 				text: i18n.clearLogConfirmText || 'This removes the stored recent API activity history from this page.',
-				showCancelButton: true,
-				confirmButtonText: i18n.clearLogConfirmBtn || 'Yes, clear log',
-				cancelButtonText: i18n.cancel || 'Cancel',
-				confirmButtonColor: '#dc2626',
-				cancelButtonColor: '#64748b',
-				customClass: { popup: 'rdp-swal-popup' }
-			}).then(function (res) {
-				if (res.isConfirmed) {
-					runClearLog();
+				progressText: i18n.clearLogProgressText || 'Clearing stored API activity log...',
+				confirmText: i18n.clearLogConfirmBtn || 'Yes, clear log',
+				confirmColor: '#dc2626',
+				run: requestClearLog,
+				fallbackRun: runClearLogFallback,
+				onSuccess: function (data) {
+					showDonePopup(
+						i18n.clearLogDoneTitle || 'Activity Log Cleared',
+						data.message || i18n.clearLogDoneText || 'Recent API activity history has been cleared.'
+					);
 				}
 			});
 		});
