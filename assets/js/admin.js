@@ -15,6 +15,17 @@
 	var enabledInput = document.getElementById('rdp-enabled');
 	var authorSelect = document.getElementById('rdp-author');
 	var authorWarn = document.getElementById('rdp-author-admin-warn');
+	var authorPublishWarn = document.getElementById('rdp-author-publish-warn');
+	var postModeSelect = document.getElementById('rdp-post-mode');
+	var scheduleEnabledInput = document.getElementById('rdp-schedule-enabled');
+	var scheduleFields = document.getElementById('rdp-schedule-fields');
+	var scheduleStartInput = document.getElementById('rdp-schedule-start');
+	var scheduleTimeInput = document.getElementById('rdp-schedule-time');
+	var scheduleIntervalInput = document.getElementById('rdp-schedule-interval');
+	var scheduleNextPreview = document.getElementById('rdp-schedule-next-preview');
+	var schedulePastWarn = document.getElementById('rdp-schedule-past-warn');
+	var scheduleResetWrap = document.getElementById('rdp-schedule-reset-wrap');
+	var scheduleResetInput = document.getElementById('rdp-schedule-reset');
 	var maxImageInput = document.getElementById('rdp-max-image');
 	var saveBtn = document.getElementById('rdp-save-btn');
 	var generateBtn = document.getElementById('rdp-generate-btn');
@@ -23,6 +34,7 @@
 	var baseInput = document.getElementById('rdp-api-base-input');
 
 	var heroPill = document.getElementById('rdp-hero-status-pill');
+	var kpiMode = document.getElementById('rdp-kpi-mode');
 	var kpiMaxMb = document.getElementById('rdp-kpi-max-mb');
 	var keyPanel = document.getElementById('rdp-key-panel');
 	var logBody = document.getElementById('rdp-log-tbody');
@@ -132,12 +144,63 @@
 	}
 
 	function syncAuthorWarning() {
-		if (!authorSelect || !authorWarn) {
+		if (!authorSelect) {
 			return;
 		}
 		var opt = authorSelect.options[authorSelect.selectedIndex];
-		var isAdmin = opt && opt.dataset.isAdmin === '1';
-		authorWarn.hidden = !isAdmin;
+		if (authorWarn) {
+			var isAdmin = opt && opt.dataset.isAdmin === '1';
+			authorWarn.hidden = !isAdmin;
+		}
+		if (authorPublishWarn) {
+			var mode = postModeSelect ? postModeSelect.value : 'draft';
+			var canPublish = opt && opt.dataset.canPublish === '1';
+			authorPublishWarn.hidden = !(mode !== 'draft' && !canPublish);
+		}
+	}
+
+	function updateNextSlotPreview(nextDate, timeVal) {
+		if (!scheduleNextPreview) {
+			return;
+		}
+		scheduleNextPreview.textContent = '';
+		var span = document.createElement('span');
+		if (nextDate) {
+			span.textContent = (i18n.nextSlotPrefix || 'Next post will get:') + ' ' + nextDate + ' ' + (timeVal || '09:00');
+		} else {
+			span.textContent = i18n.noScheduleDate || 'Set a first schedule date to preview the next slot.';
+		}
+		scheduleNextPreview.appendChild(span);
+	}
+
+	function syncScheduleFields() {
+		if (scheduleFields && scheduleEnabledInput) {
+			scheduleFields.hidden = !scheduleEnabledInput.checked;
+		}
+		if (schedulePastWarn) {
+			var mode = postModeSelect ? postModeSelect.value : 'draft';
+			var enabled = scheduleEnabledInput && scheduleEnabledInput.checked;
+			var dateVal = scheduleStartInput ? scheduleStartInput.value : '';
+			var timeVal = scheduleTimeInput && scheduleTimeInput.value ? scheduleTimeInput.value : '09:00';
+			var showPast = false;
+			if (enabled && mode !== 'draft' && dateVal) {
+				var dt = new Date(dateVal + 'T' + timeVal + ':00');
+				if (!isNaN(dt.getTime()) && dt.getTime() <= Date.now() + 120000) {
+					showPast = true;
+				}
+			}
+			schedulePastWarn.hidden = !showPast;
+		}
+	}
+
+	function modeLabelFor(mode) {
+		if (mode === 'future') {
+			return i18n.modeFuture || 'Schedule-Only';
+		}
+		if (mode === 'both') {
+			return i18n.modeBoth || 'Draft & Schedule';
+		}
+		return i18n.modeDraft || 'Draft-Only';
 	}
 
 	function updateHeroAndKeyUi(data) {
@@ -153,6 +216,37 @@
 		if (enabledInput && typeof data.enabled === 'boolean') {
 			enabledInput.checked = data.enabled;
 		}
+		if (kpiMode && data.post_mode) {
+			kpiMode.textContent = data.mode_label || modeLabelFor(data.post_mode);
+		}
+		if (postModeSelect && data.post_mode) {
+			postModeSelect.value = data.post_mode;
+		}
+		if (scheduleEnabledInput && typeof data.schedule_enabled === 'boolean') {
+			scheduleEnabledInput.checked = data.schedule_enabled;
+		}
+		if (scheduleStartInput && typeof data.schedule_start_date === 'string') {
+			scheduleStartInput.value = data.schedule_start_date;
+		}
+		if (scheduleTimeInput && typeof data.schedule_time === 'string') {
+			scheduleTimeInput.value = data.schedule_time;
+		}
+		if (scheduleIntervalInput && data.schedule_interval_days) {
+			scheduleIntervalInput.value = String(data.schedule_interval_days);
+		}
+		if (typeof data.schedule_next_date === 'string') {
+			var previewDate = data.schedule_next_date || data.schedule_start_date || '';
+			updateNextSlotPreview(previewDate, data.schedule_time || '09:00');
+			if (scheduleResetWrap) {
+				scheduleResetWrap.hidden = !(data.schedule_next_date && data.schedule_start_date && data.schedule_next_date !== data.schedule_start_date);
+			}
+		}
+		if (scheduleResetInput) {
+			scheduleResetInput.checked = false;
+		}
+		syncAuthorWarning();
+		syncScheduleFields();
+
 		if (kpiMaxMb && data.max_image_mb) {
 			kpiMaxMb.textContent = String(data.max_image_mb) + ' MB';
 		}
@@ -363,6 +457,32 @@
 		syncAuthorWarning();
 	}
 
+	if (postModeSelect) {
+		postModeSelect.addEventListener('change', function () {
+			syncAuthorWarning();
+			syncScheduleFields();
+		});
+	}
+
+	if (scheduleEnabledInput) {
+		scheduleEnabledInput.addEventListener('change', syncScheduleFields);
+	}
+	if (scheduleStartInput) {
+		scheduleStartInput.addEventListener('change', function () {
+			updateNextSlotPreview(scheduleStartInput.value, scheduleTimeInput ? scheduleTimeInput.value : '09:00');
+			syncScheduleFields();
+		});
+	}
+	if (scheduleTimeInput) {
+		scheduleTimeInput.addEventListener('change', function () {
+			if (scheduleStartInput) {
+				updateNextSlotPreview(scheduleStartInput.value, scheduleTimeInput.value || '09:00');
+			}
+			syncScheduleFields();
+		});
+	}
+	syncScheduleFields();
+
 	if (form) {
 		form.addEventListener('submit', function (e) {
 			e.preventDefault();
@@ -372,7 +492,13 @@
 			postAjax('rdp_save_settings', {
 				enabled: enabledInput && enabledInput.checked ? '1' : '0',
 				author_id: authorSelect ? authorSelect.value : '0',
-				max_image_mb: maxImageInput ? maxImageInput.value : '5'
+				max_image_mb: maxImageInput ? maxImageInput.value : '5',
+				post_mode: postModeSelect ? postModeSelect.value : 'draft',
+				schedule_enabled: scheduleEnabledInput && scheduleEnabledInput.checked ? '1' : '0',
+				schedule_start_date: scheduleStartInput ? scheduleStartInput.value : '',
+				schedule_time: scheduleTimeInput ? scheduleTimeInput.value : '09:00',
+				schedule_interval_days: scheduleIntervalInput ? scheduleIntervalInput.value : '1',
+				schedule_reset_next: scheduleResetInput && scheduleResetInput.checked ? '1' : '0'
 			}).then(function (data) {
 				updateHeroAndKeyUi(data);
 				showToast('success', data.message || i18n.saved || 'Settings saved.');

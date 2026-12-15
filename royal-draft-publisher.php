@@ -3,8 +3,8 @@
  * Plugin Name:       Royal Draft Publisher
  * Plugin URI:        https://github.com/Royal-Technologies/royal-draft-publisher
  * Update URI:        https://github.com/Royal-Technologies/royal-draft-publisher
- * Description:       Private, draft-only API for creating WordPress draft posts and uploading featured images with a scoped API key. No publish or delete endpoint.
- * Version:           26.12.07
+ * Description:       Private REST API for creating WordPress draft or scheduled posts and uploading featured images with a scoped API key. No immediate publish or delete endpoint.
+ * Version:           26.12.15
  * Author:            Royal Technologies
  * Author URI:        https://www.royaltechbd.com/
  * License:           GPL-2.0-or-later
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'RDP_VERSION', '26.12.07' );
+define( 'RDP_VERSION', '26.12.15' );
 define( 'RDP_FILE', __FILE__ );
 define( 'RDP_OPTION', 'rdp_settings' );
 define( 'RDP_LOG_OPTION', 'rdp_log' );
@@ -76,13 +76,45 @@ final class Royal_Draft_Publisher {
 
 	private static function defaults() {
 		return array(
-			'enabled'       => false,
-			'key_hash'      => '',
-			'key_prefix'    => '',
-			'key_created'   => '',
-			'author_id'     => 0,
-			'max_image_mb'  => 5,
+			'enabled'                => false,
+			'key_hash'               => '',
+			'key_prefix'             => '',
+			'key_created'            => '',
+			'author_id'              => 0,
+			'max_image_mb'           => 5,
+			'post_mode'              => 'draft',
+			'schedule_enabled'       => false,
+			'schedule_start_date'    => '',
+			'schedule_time'          => '09:00',
+			'schedule_interval_days' => 1,
+			'schedule_next_date'     => '',
 		);
+	}
+
+	private static function sanitize_post_mode( $mode ) {
+		return in_array( $mode, array( 'draft', 'future', 'both' ), true ) ? $mode : 'draft';
+	}
+
+	private static function allowed_post_statuses( $post_mode ) {
+		$post_mode = self::sanitize_post_mode( $post_mode );
+		if ( 'future' === $post_mode ) {
+			return array( 'future' );
+		}
+		if ( 'both' === $post_mode ) {
+			return array( 'draft', 'future' );
+		}
+		return array( 'draft' );
+	}
+
+	private static function mode_label( $post_mode ) {
+		$post_mode = self::sanitize_post_mode( $post_mode );
+		if ( 'future' === $post_mode ) {
+			return __( 'Schedule-Only', 'royal-draft-publisher' );
+		}
+		if ( 'both' === $post_mode ) {
+			return __( 'Draft & Schedule', 'royal-draft-publisher' );
+		}
+		return __( 'Draft-Only', 'royal-draft-publisher' );
 	}
 
 	private static function settings() {
@@ -115,10 +147,12 @@ final class Royal_Draft_Publisher {
 
 	private static function notice_text( $code ) {
 		$notices = array(
-			'saved'    => __( 'Settings saved.', 'royal-draft-publisher' ),
-			'revoked'  => __( 'Previous API key deleted. API access is now stopped.', 'royal-draft-publisher' ),
-			'cleared'  => __( 'Recent API activity log cleared.', 'royal-draft-publisher' ),
-			'noauthor' => __( 'Choose a valid author user first.', 'royal-draft-publisher' ),
+			'saved'        => __( 'Settings saved.', 'royal-draft-publisher' ),
+			'revoked'      => __( 'Previous API key deleted. API access is now stopped.', 'royal-draft-publisher' ),
+			'cleared'      => __( 'Recent API activity log cleared.', 'royal-draft-publisher' ),
+			'noauthor'     => __( 'Choose a valid author user first.', 'royal-draft-publisher' ),
+			'nopublishcap' => __( 'The selected author must have permission to publish/schedule posts for Schedule-Only or Both mode.', 'royal-draft-publisher' ),
+			'badschedule'  => __( 'Enter a valid first schedule date (YYYY-MM-DD) and time when schedule date automation is enabled.', 'royal-draft-publisher' ),
 		);
 		return isset( $notices[ $code ] ) ? $notices[ $code ] : '';
 	}
@@ -213,6 +247,12 @@ final class Royal_Draft_Publisher {
 					'clearLogDoneText'     => __( 'Recent API activity history has been cleared.', 'royal-draft-publisher' ),
 					'ok'                   => __( 'OK', 'royal-draft-publisher' ),
 					'cancel'               => __( 'Cancel', 'royal-draft-publisher' ),
+					'modeDraft'            => __( 'Draft-Only', 'royal-draft-publisher' ),
+					'modeFuture'           => __( 'Schedule-Only', 'royal-draft-publisher' ),
+					'modeBoth'             => __( 'Draft & Schedule', 'royal-draft-publisher' ),
+					'nextSlotPrefix'       => __( 'Next post will get:', 'royal-draft-publisher' ),
+					'noScheduleDate'       => __( 'Set a first schedule date to preview the next slot.', 'royal-draft-publisher' ),
+					'pastScheduleWarn'     => __( 'The selected date and time is in the past. Scheduled posts require a date at least 2 minutes in the future.', 'royal-draft-publisher' ),
 				),
 			)
 		);
@@ -235,16 +275,24 @@ final class Royal_Draft_Publisher {
 	}
 
 	private static function ui_state_payload( $settings, $extra = array() ) {
+		$post_mode = self::sanitize_post_mode( $settings['post_mode'] );
 		return array_merge(
 			array(
-				'enabled'      => ! empty( $settings['enabled'] ),
-				'has_key'      => ! empty( $settings['key_hash'] ),
-				'key_prefix'   => (string) $settings['key_prefix'],
-				'key_created'  => (string) $settings['key_created'],
-				'author_id'    => (int) $settings['author_id'],
-				'max_image_mb' => (int) $settings['max_image_mb'],
-				'api_base'     => rest_url( RDP_NAMESPACE ),
-				'log'          => array_slice( self::log_entries(), 0, 20 ),
+				'enabled'                => ! empty( $settings['enabled'] ),
+				'has_key'                => ! empty( $settings['key_hash'] ),
+				'key_prefix'             => (string) $settings['key_prefix'],
+				'key_created'            => (string) $settings['key_created'],
+				'author_id'              => (int) $settings['author_id'],
+				'max_image_mb'           => (int) $settings['max_image_mb'],
+				'post_mode'              => $post_mode,
+				'mode_label'             => self::mode_label( $post_mode ),
+				'schedule_enabled'       => ! empty( $settings['schedule_enabled'] ),
+				'schedule_start_date'    => (string) $settings['schedule_start_date'],
+				'schedule_time'          => (string) $settings['schedule_time'],
+				'schedule_interval_days' => (int) $settings['schedule_interval_days'],
+				'schedule_next_date'     => (string) $settings['schedule_next_date'],
+				'api_base'               => rest_url( RDP_NAMESPACE ),
+				'log'                    => array_slice( self::log_entries(), 0, 20 ),
 			),
 			$extra
 		);
@@ -278,10 +326,14 @@ final class Royal_Draft_Publisher {
 				}
 			)
 		);
-		$log       = self::log_entries();
-		$has_key   = ! empty( $settings['key_hash'] );
-		$is_active = ! empty( $settings['enabled'] ) && $has_key;
-		$api_base  = rest_url( RDP_NAMESPACE );
+		$log              = self::log_entries();
+		$has_key          = ! empty( $settings['key_hash'] );
+		$is_active        = ! empty( $settings['enabled'] ) && $has_key;
+		$api_base         = rest_url( RDP_NAMESPACE );
+		$post_mode        = self::sanitize_post_mode( $settings['post_mode'] );
+		$schedule_enabled = ! empty( $settings['schedule_enabled'] );
+		$next_date        = '' !== (string) $settings['schedule_next_date'] ? (string) $settings['schedule_next_date'] : (string) $settings['schedule_start_date'];
+		$warn_notices     = array( 'noauthor', 'nopublishcap', 'badschedule' );
 		?>
 		<div class="wrap rdp-wrap">
 			<div class="rdp-hero">
@@ -301,14 +353,14 @@ final class Royal_Draft_Publisher {
 							</span>
 						</div>
 						<p class="rdp-hero-sub">
-							<?php esc_html_e( 'Private, draft-only REST API for creating draft posts and uploading images. Never publishes or deletes.', 'royal-draft-publisher' ); ?>
+							<?php esc_html_e( 'Private REST API for creating draft or scheduled posts and uploading images. Never publishes immediately or deletes.', 'royal-draft-publisher' ); ?>
 						</p>
 					</div>
 				</div>
 				<div class="rdp-hero-stats">
 					<div class="rdp-kpi">
 						<div class="rdp-kpi-label"><?php esc_html_e( 'Security Mode', 'royal-draft-publisher' ); ?></div>
-						<div class="rdp-kpi-val"><?php esc_html_e( 'Draft-Only', 'royal-draft-publisher' ); ?></div>
+						<div id="rdp-kpi-mode" class="rdp-kpi-val"><?php echo esc_html( self::mode_label( $post_mode ) ); ?></div>
 					</div>
 					<div class="rdp-kpi">
 						<div class="rdp-kpi-label"><?php esc_html_e( 'SEO Plugin', 'royal-draft-publisher' ); ?></div>
@@ -322,7 +374,7 @@ final class Royal_Draft_Publisher {
 			</div>
 
 			<?php if ( '' !== $notice && '' !== self::notice_text( $notice ) ) : ?>
-				<div class="rdp-inline-notice <?php echo 'noauthor' === $notice ? 'rdp-inline-notice--warn' : ''; ?>">
+				<div class="rdp-inline-notice <?php echo in_array( $notice, $warn_notices, true ) ? 'rdp-inline-notice--warn' : ''; ?>">
 					<?php echo esc_html( self::notice_text( $notice ) ); ?>
 				</div>
 			<?php endif; ?>
@@ -371,11 +423,14 @@ final class Royal_Draft_Publisher {
 							</div>
 
 							<div class="rdp-field">
-								<label class="rdp-field-label" for="rdp-author"><?php esc_html_e( 'Draft author', 'royal-draft-publisher' ); ?></label>
+								<label class="rdp-field-label" for="rdp-author"><?php esc_html_e( 'Post author', 'royal-draft-publisher' ); ?></label>
 								<select id="rdp-author" class="rdp-select" name="author_id">
 									<?php foreach ( $authors as $author ) : ?>
-										<?php $is_admin_user = user_can( $author, 'manage_options' ); ?>
-										<option value="<?php echo esc_attr( $author->ID ); ?>" data-is-admin="<?php echo $is_admin_user ? '1' : '0'; ?>" <?php selected( (int) $settings['author_id'], $author->ID ); ?>>
+										<?php
+										$is_admin_user = user_can( $author, 'manage_options' );
+										$can_publish   = user_can( $author, 'publish_posts' );
+										?>
+										<option value="<?php echo esc_attr( $author->ID ); ?>" data-is-admin="<?php echo $is_admin_user ? '1' : '0'; ?>" data-can-publish="<?php echo $can_publish ? '1' : '0'; ?>" <?php selected( (int) $settings['author_id'], $author->ID ); ?>>
 											<?php echo esc_html( $author->display_name . ' (' . $author->user_login . ')' ); ?>
 										</option>
 									<?php endforeach; ?>
@@ -384,6 +439,77 @@ final class Royal_Draft_Publisher {
 								<div id="rdp-author-admin-warn" class="rdp-admin-warn" hidden>
 									<span>&#9888;</span>
 									<span><?php esc_html_e( 'This account has Administrator privileges. Creating and selecting a dedicated Editor user is recommended.', 'royal-draft-publisher' ); ?></span>
+								</div>
+								<div id="rdp-author-publish-warn" class="rdp-admin-warn" hidden>
+									<span>&#9888;</span>
+									<span><?php esc_html_e( 'This user lacks the publish_posts capability required for Schedule-Only or Draft & Schedule mode. Select an Editor or Author.', 'royal-draft-publisher' ); ?></span>
+								</div>
+							</div>
+
+							<div class="rdp-field">
+								<label class="rdp-field-label" for="rdp-post-mode"><?php esc_html_e( 'Allowed post mode', 'royal-draft-publisher' ); ?></label>
+								<select id="rdp-post-mode" class="rdp-select" name="post_mode">
+									<option value="draft" <?php selected( $post_mode, 'draft' ); ?>><?php esc_html_e( 'Draft only (always stays draft — safest)', 'royal-draft-publisher' ); ?></option>
+									<option value="future" <?php selected( $post_mode, 'future' ); ?>><?php esc_html_e( 'Schedule only (creates scheduled posts with future date)', 'royal-draft-publisher' ); ?></option>
+									<option value="both" <?php selected( $post_mode, 'both' ); ?>><?php esc_html_e( 'Draft & Schedule (allow both via API status)', 'royal-draft-publisher' ); ?></option>
+								</select>
+								<p class="rdp-field-desc"><?php esc_html_e( 'Controls whether the API creates drafts only, scheduled posts (future status, never immediate publish), or both. In Both mode, omitted status defaults to draft.', 'royal-draft-publisher' ); ?></p>
+							</div>
+
+							<div class="rdp-field">
+								<div class="rdp-schedule-box">
+									<div class="rdp-toggle-row rdp-toggle-row--flush">
+										<div class="rdp-toggle-text">
+											<strong><?php esc_html_e( 'Schedule date in drafts / posts', 'royal-draft-publisher' ); ?></strong>
+											<span><?php esc_html_e( 'Automatically assign a schedule date and time to each new post. A date sent with the API request always wins.', 'royal-draft-publisher' ); ?></span>
+										</div>
+										<label class="rdp-switch" for="rdp-schedule-enabled">
+											<input id="rdp-schedule-enabled" type="checkbox" name="schedule_enabled" value="1" <?php checked( $schedule_enabled ); ?> />
+											<span class="rdp-switch-slider"></span>
+										</label>
+									</div>
+
+									<div id="rdp-schedule-fields" class="rdp-schedule-fields" <?php echo $schedule_enabled ? '' : 'hidden'; ?>>
+										<div class="rdp-field">
+											<label class="rdp-field-label" for="rdp-schedule-start"><?php esc_html_e( 'First schedule date & time', 'royal-draft-publisher' ); ?></label>
+											<div class="rdp-datetime-row">
+												<input id="rdp-schedule-start" class="rdp-input" type="date" name="schedule_start_date" value="<?php echo esc_attr( $settings['schedule_start_date'] ); ?>" />
+												<input id="rdp-schedule-time" class="rdp-input" type="time" name="schedule_time" value="<?php echo esc_attr( $settings['schedule_time'] ); ?>" />
+											</div>
+											<p class="rdp-field-desc">
+												<?php
+												printf(
+													/* translators: %s: site timezone string. */
+													esc_html__( 'Date and time in site timezone (%s) for the first post. Later posts move forward by the interval below.', 'royal-draft-publisher' ),
+													esc_html( wp_timezone_string() )
+												);
+												?>
+											</p>
+										</div>
+
+										<div class="rdp-field">
+											<label class="rdp-field-label" for="rdp-schedule-interval"><?php esc_html_e( 'Days between posts', 'royal-draft-publisher' ); ?></label>
+											<div class="rdp-input-group">
+												<input id="rdp-schedule-interval" type="number" name="schedule_interval_days" min="1" max="30" step="1" value="<?php echo esc_attr( (int) $settings['schedule_interval_days'] ); ?>" />
+												<span class="rdp-input-suffix"><?php esc_html_e( 'days', 'royal-draft-publisher' ); ?></span>
+											</div>
+											<div id="rdp-schedule-next-preview" class="rdp-next-slot">
+												<?php if ( '' !== $next_date ) : ?>
+													<span><?php echo esc_html( sprintf( __( 'Next post will get: %s', 'royal-draft-publisher' ), $next_date . ' ' . $settings['schedule_time'] ) ); ?></span>
+												<?php else : ?>
+													<span><?php esc_html_e( 'Set a first schedule date to preview the next slot.', 'royal-draft-publisher' ); ?></span>
+												<?php endif; ?>
+											</div>
+											<div id="rdp-schedule-past-warn" class="rdp-admin-warn" hidden>
+												<span>&#9888;</span>
+												<span><?php esc_html_e( 'The selected date and time is in the past. Scheduled posts require a date at least 2 minutes in the future.', 'royal-draft-publisher' ); ?></span>
+											</div>
+											<label id="rdp-schedule-reset-wrap" class="rdp-checkbox-inline" <?php echo ( '' !== $next_date && '' !== (string) $settings['schedule_start_date'] && $next_date !== (string) $settings['schedule_start_date'] ) ? '' : 'hidden'; ?>>
+												<input id="rdp-schedule-reset" type="checkbox" name="schedule_reset_next" value="1" />
+												<span><?php esc_html_e( 'Reset next post date back to First schedule date on save', 'royal-draft-publisher' ); ?></span>
+											</label>
+										</div>
+									</div>
 								</div>
 							</div>
 
@@ -481,7 +607,7 @@ final class Royal_Draft_Publisher {
 								<span class="rdp-chip"><?php esc_html_e( 'HTTPS Required', 'royal-draft-publisher' ); ?></span>
 								<span class="rdp-chip"><?php esc_html_e( '120 req / hour', 'royal-draft-publisher' ); ?></span>
 								<span class="rdp-chip"><?php esc_html_e( 'SHA-256 Key Hash', 'royal-draft-publisher' ); ?></span>
-								<span class="rdp-chip"><?php esc_html_e( 'No Publish / Delete', 'royal-draft-publisher' ); ?></span>
+								<span class="rdp-chip"><?php esc_html_e( 'No Immediate Publish / Delete', 'royal-draft-publisher' ); ?></span>
 								<span class="rdp-chip"><?php esc_html_e( 'GitHub Auto-Updates', 'royal-draft-publisher' ); ?></span>
 							</div>
 						</div>
@@ -588,14 +714,61 @@ final class Royal_Draft_Publisher {
 		}
 	}
 
-	private static function perform_save_settings( $enabled, $author_id, $max_mb ) {
-		$settings                 = self::settings();
-		$settings['enabled']      = (bool) $enabled;
-		$settings['author_id']    = absint( $author_id );
-		$settings['max_image_mb'] = max( 1, min( 20, absint( $max_mb ) ) );
-		if ( ! self::valid_author( $settings['author_id'] ) ) {
+	private static function perform_save_settings( $enabled, $author_id, $max_mb, $extra = array() ) {
+		$settings               = self::settings();
+		$prev_start             = (string) $settings['schedule_start_date'];
+		$prev_next              = (string) $settings['schedule_next_date'];
+		$post_mode              = isset( $extra['post_mode'] ) ? self::sanitize_post_mode( $extra['post_mode'] ) : self::sanitize_post_mode( $settings['post_mode'] );
+		$schedule_enabled       = isset( $extra['schedule_enabled'] ) ? (bool) $extra['schedule_enabled'] : false;
+		$schedule_start_date    = isset( $extra['schedule_start_date'] ) ? trim( (string) $extra['schedule_start_date'] ) : '';
+		$schedule_time          = isset( $extra['schedule_time'] ) ? trim( (string) $extra['schedule_time'] ) : '09:00';
+		$schedule_interval_days = isset( $extra['schedule_interval_days'] ) ? max( 1, min( 30, absint( $extra['schedule_interval_days'] ) ) ) : 1;
+		$schedule_reset_next    = ! empty( $extra['schedule_reset_next'] );
+
+		$author_id = absint( $author_id );
+		if ( ! self::valid_author( $author_id, false ) ) {
 			return new WP_Error( 'rdp_noauthor', __( 'Choose a valid author user first.', 'royal-draft-publisher' ) );
 		}
+		if ( 'draft' !== $post_mode && ! self::valid_author( $author_id, true ) ) {
+			return new WP_Error( 'rdp_nopublishcap', __( 'The selected author must have permission to publish/schedule posts for Schedule-Only or Both mode.', 'royal-draft-publisher' ) );
+		}
+
+		if ( '' !== $schedule_start_date ) {
+			$dt = DateTimeImmutable::createFromFormat( 'Y-m-d', $schedule_start_date, wp_timezone() );
+			if ( ! $dt || $dt->format( 'Y-m-d' ) !== $schedule_start_date ) {
+				return new WP_Error( 'rdp_badschedule', __( 'Enter a valid first schedule date (YYYY-MM-DD).', 'royal-draft-publisher' ) );
+			}
+		} elseif ( $schedule_enabled ) {
+			return new WP_Error( 'rdp_badschedule', __( 'Enter a first schedule date when schedule date automation is enabled.', 'royal-draft-publisher' ) );
+		}
+
+		if ( '' === $schedule_time ) {
+			$schedule_time = '09:00';
+		} else {
+			$tt = DateTimeImmutable::createFromFormat( 'H:i', $schedule_time, wp_timezone() );
+			if ( ! $tt || $tt->format( 'H:i' ) !== $schedule_time ) {
+				return new WP_Error( 'rdp_badschedule', __( 'Enter a valid schedule time (HH:MM).', 'royal-draft-publisher' ) );
+			}
+		}
+
+		if ( '' === $schedule_start_date ) {
+			$schedule_next_date = '';
+		} elseif ( $schedule_reset_next || $schedule_start_date !== $prev_start || '' === $prev_next || $prev_next < $schedule_start_date ) {
+			$schedule_next_date = $schedule_start_date;
+		} else {
+			$schedule_next_date = $prev_next;
+		}
+
+		$settings['enabled']                = (bool) $enabled;
+		$settings['author_id']              = $author_id;
+		$settings['max_image_mb']           = max( 1, min( 20, absint( $max_mb ) ) );
+		$settings['post_mode']              = $post_mode;
+		$settings['schedule_enabled']       = $schedule_enabled;
+		$settings['schedule_start_date']    = $schedule_start_date;
+		$settings['schedule_time']          = $schedule_time;
+		$settings['schedule_interval_days'] = $schedule_interval_days;
+		$settings['schedule_next_date']     = $schedule_next_date;
+
 		self::save_settings( $settings );
 		return $settings;
 	}
@@ -605,8 +778,12 @@ final class Royal_Draft_Publisher {
 		if ( $author_id > 0 ) {
 			$settings['author_id'] = absint( $author_id );
 		}
-		if ( ! self::valid_author( (int) $settings['author_id'] ) ) {
+		$require_publish = ( 'draft' !== self::sanitize_post_mode( $settings['post_mode'] ) );
+		if ( ! self::valid_author( (int) $settings['author_id'], false ) ) {
 			return new WP_Error( 'rdp_noauthor', __( 'Choose a valid author user first.', 'royal-draft-publisher' ) );
+		}
+		if ( $require_publish && ! self::valid_author( (int) $settings['author_id'], true ) ) {
+			return new WP_Error( 'rdp_nopublishcap', __( 'The selected author must have permission to publish/schedule posts for Schedule-Only or Both mode.', 'royal-draft-publisher' ) );
 		}
 		self::clear_key_budget_transient( (string) $settings['key_hash'] );
 		$key                     = 'rdp_live_' . bin2hex( random_bytes( 24 ) );
@@ -639,10 +816,35 @@ final class Royal_Draft_Publisher {
 		$author_id = isset( $_POST['author_id'] ) ? absint( $_POST['author_id'] ) : 0;
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$max_mb = isset( $_POST['max_image_mb'] ) ? absint( $_POST['max_image_mb'] ) : 5;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$post_mode = isset( $_POST['post_mode'] ) ? sanitize_key( wp_unslash( $_POST['post_mode'] ) ) : 'draft';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$schedule_enabled = ! empty( $_POST['schedule_enabled'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$schedule_start_date = isset( $_POST['schedule_start_date'] ) ? sanitize_text_field( wp_unslash( $_POST['schedule_start_date'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$schedule_time = isset( $_POST['schedule_time'] ) ? sanitize_text_field( wp_unslash( $_POST['schedule_time'] ) ) : '09:00';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$schedule_interval = isset( $_POST['schedule_interval_days'] ) ? absint( $_POST['schedule_interval_days'] ) : 1;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$schedule_reset_next = ! empty( $_POST['schedule_reset_next'] );
 
-		$result = self::perform_save_settings( $enabled, $author_id, $max_mb );
+		$result = self::perform_save_settings(
+			$enabled,
+			$author_id,
+			$max_mb,
+			array(
+				'post_mode'              => $post_mode,
+				'schedule_enabled'       => $schedule_enabled,
+				'schedule_start_date'    => $schedule_start_date,
+				'schedule_time'          => $schedule_time,
+				'schedule_interval_days' => $schedule_interval,
+				'schedule_reset_next'    => $schedule_reset_next,
+			)
+		);
 		if ( is_wp_error( $result ) ) {
-			self::redirect_notice( 'noauthor' );
+			$code = str_replace( 'rdp_', '', $result->get_error_code() );
+			self::redirect_notice( '' !== self::notice_text( $code ) ? $code : 'noauthor' );
 		}
 		self::redirect_notice( 'saved' );
 	}
@@ -651,7 +853,8 @@ final class Royal_Draft_Publisher {
 		self::require_admin_action( 'rdp_generate_key' );
 		$result = self::perform_generate_key();
 		if ( is_wp_error( $result ) ) {
-			self::redirect_notice( 'noauthor' );
+			$code = str_replace( 'rdp_', '', $result->get_error_code() );
+			self::redirect_notice( '' !== self::notice_text( $code ) ? $code : 'noauthor' );
 		}
 		set_transient( 'rdp_once_key_' . get_current_user_id(), $result['key'], 30 );
 		self::redirect_notice( 'saved' );
@@ -677,8 +880,32 @@ final class Royal_Draft_Publisher {
 		$author_id = isset( $_POST['author_id'] ) ? absint( $_POST['author_id'] ) : 0;
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$max_mb = isset( $_POST['max_image_mb'] ) ? absint( $_POST['max_image_mb'] ) : 5;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$post_mode = isset( $_POST['post_mode'] ) ? sanitize_key( wp_unslash( $_POST['post_mode'] ) ) : 'draft';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$schedule_enabled = ! empty( $_POST['schedule_enabled'] ) && '0' !== (string) $_POST['schedule_enabled'];
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$schedule_start_date = isset( $_POST['schedule_start_date'] ) ? sanitize_text_field( wp_unslash( $_POST['schedule_start_date'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$schedule_time = isset( $_POST['schedule_time'] ) ? sanitize_text_field( wp_unslash( $_POST['schedule_time'] ) ) : '09:00';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$schedule_interval = isset( $_POST['schedule_interval_days'] ) ? absint( $_POST['schedule_interval_days'] ) : 1;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$schedule_reset_next = ! empty( $_POST['schedule_reset_next'] ) && '0' !== (string) $_POST['schedule_reset_next'];
 
-		$result = self::perform_save_settings( $enabled, $author_id, $max_mb );
+		$result = self::perform_save_settings(
+			$enabled,
+			$author_id,
+			$max_mb,
+			array(
+				'post_mode'              => $post_mode,
+				'schedule_enabled'       => $schedule_enabled,
+				'schedule_start_date'    => $schedule_start_date,
+				'schedule_time'          => $schedule_time,
+				'schedule_interval_days' => $schedule_interval,
+				'schedule_reset_next'    => $schedule_reset_next,
+			)
+		);
 		if ( is_wp_error( $result ) ) {
 			wp_send_json_error( array( 'message' => $result->get_error_message() ), 422 );
 		}
@@ -728,9 +955,15 @@ final class Royal_Draft_Publisher {
 		);
 	}
 
-	private static function valid_author( $user_id ) {
+	private static function valid_author( $user_id, $require_publish = false ) {
 		$user = get_user_by( 'id', (int) $user_id );
-		return $user && user_can( $user, 'edit_posts' ) && user_can( $user, 'upload_files' );
+		if ( ! $user || ! user_can( $user, 'edit_posts' ) || ! user_can( $user, 'upload_files' ) ) {
+			return false;
+		}
+		if ( $require_publish && ! user_can( $user, 'publish_posts' ) ) {
+			return false;
+		}
+		return true;
 	}
 
 	/* ---------------------------------------------------------------------
@@ -748,6 +981,11 @@ final class Royal_Draft_Publisher {
 	private static function str_param( $request, $key ) {
 		$value = $request->get_param( $key );
 		return is_scalar( $value ) ? (string) $value : '';
+	}
+
+	private static function int_param( $request, $key ) {
+		$value = $request->get_param( $key );
+		return is_scalar( $value ) ? absint( $value ) : 0;
 	}
 
 	private static function presented_key( $request ) {
@@ -775,6 +1013,7 @@ final class Royal_Draft_Publisher {
 		$sig      = ( ! empty( $settings['enabled'] ) ? '1' : '0' )
 			. '|' . (string) $settings['key_hash']
 			. '|' . (int) $settings['author_id']
+			. '|' . self::sanitize_post_mode( $settings['post_mode'] )
 			. '|' . hash( 'sha256', $key );
 
 		if ( $req_id && isset( self::$auth_cache[ $req_id ] ) ) {
@@ -825,8 +1064,9 @@ final class Royal_Draft_Publisher {
 			return new WP_Error( 'rdp_invalid_key', __( 'Invalid API key.', 'royal-draft-publisher' ), array( 'status' => 401 ) );
 		}
 
-		if ( ! self::valid_author( (int) $settings['author_id'] ) ) {
-			return new WP_Error( 'rdp_invalid_author', __( 'The configured draft author is not valid.', 'royal-draft-publisher' ), array( 'status' => 403 ) );
+		$require_publish = ( 'draft' !== self::sanitize_post_mode( $settings['post_mode'] ) );
+		if ( ! self::valid_author( (int) $settings['author_id'], $require_publish ) ) {
+			return new WP_Error( 'rdp_invalid_author', __( 'The configured post author does not have the required capabilities for the active mode.', 'royal-draft-publisher' ), array( 'status' => 403 ) );
 		}
 
 		// Overall request budget for this key: 120 requests per UTC hour bucket.
@@ -910,19 +1150,28 @@ final class Royal_Draft_Publisher {
 	}
 
 	public static function route_ping( $request ) {
-		$settings = self::settings();
-		$author   = get_user_by( 'id', (int) $settings['author_id'] );
+		$settings         = self::settings();
+		$author           = get_user_by( 'id', (int) $settings['author_id'] );
+		$post_mode        = self::sanitize_post_mode( $settings['post_mode'] );
+		$allowed_statuses = self::allowed_post_statuses( $post_mode );
+		$candidate        = self::settings_schedule_candidate( $settings );
+
 		return self::ok( array(
-			'plugin'        => 'royal-draft-publisher',
-			'version'       => RDP_VERSION,
-			'site_name'     => get_bloginfo( 'name' ),
-			'site_url'      => home_url( '/' ),
-			'author_id'     => $author ? $author->ID : 0,
-			'author_name'   => $author ? $author->display_name : '',
-			'draft_only'    => true,
-			'seo_plugin'    => self::seo_plugin(),
-			'max_image_mb'  => (int) $settings['max_image_mb'],
-			'key_prefix'    => $settings['key_prefix'],
+			'plugin'           => 'royal-draft-publisher',
+			'version'          => RDP_VERSION,
+			'site_name'        => get_bloginfo( 'name' ),
+			'site_url'         => home_url( '/' ),
+			'author_id'        => $author ? $author->ID : 0,
+			'author_name'      => $author ? $author->display_name : '',
+			'draft_only'       => ( 'draft' === $post_mode ),
+			'post_mode'        => $post_mode,
+			'allowed_statuses' => $allowed_statuses,
+			'schedule_enabled' => ! empty( $settings['schedule_enabled'] ),
+			'schedule_next'    => $candidate ? $candidate['post_date'] : '',
+			'site_timezone'    => wp_timezone_string(),
+			'seo_plugin'       => self::seo_plugin(),
+			'max_image_mb'     => (int) $settings['max_image_mb'],
+			'key_prefix'       => $settings['key_prefix'],
 		) );
 	}
 
@@ -1400,11 +1649,79 @@ final class Royal_Draft_Publisher {
 			'seo'            => self::read_seo( $post->ID ),
 			'content_length' => mb_strlen( $post->post_content ),
 			'word_count'     => $words,
+			'post_date'      => $post->post_date,
+			'post_date_gmt'  => $post->post_date_gmt,
 			'modified'       => $post->post_modified,
 			'link'           => get_permalink( $post ),
 			'preview_link'   => get_preview_post_link( $post ),
 			'edit_link'      => get_edit_post_link( $post->ID, 'raw' ),
 		);
+	}
+
+	private static function parse_post_date( $request, $allow_empty = true ) {
+		$raw_param = $request->get_param( 'post_date' );
+		if ( null === $raw_param ) {
+			return null;
+		}
+		if ( ! is_scalar( $raw_param ) ) {
+			return self::error( 'rdp_invalid_post_date', __( 'post_date must use the Y-m-d H:i:s format in site time.', 'royal-draft-publisher' ), 422 );
+		}
+		$raw = trim( (string) $raw_param );
+		if ( '' === $raw ) {
+			if ( $allow_empty ) {
+				return null;
+			}
+			return self::error( 'rdp_invalid_post_date', __( 'post_date must use the Y-m-d H:i:s format in site time.', 'royal-draft-publisher' ), 422 );
+		}
+		$dt = DateTimeImmutable::createFromFormat( 'Y-m-d H:i:s', $raw, wp_timezone() );
+		if ( ! $dt || $dt->format( 'Y-m-d H:i:s' ) !== $raw ) {
+			return self::error( 'rdp_invalid_post_date', __( 'post_date must use the Y-m-d H:i:s format in site time.', 'royal-draft-publisher' ), 422 );
+		}
+		return $raw;
+	}
+
+	private static function validate_future_post_date( $post_date ) {
+		if ( null === $post_date || '' === $post_date ) {
+			return self::error( 'rdp_schedule_date_required', __( 'A future post_date is required to schedule a post, or enable schedule date automation in settings.', 'royal-draft-publisher' ), 422 );
+		}
+		$dt = DateTimeImmutable::createFromFormat( 'Y-m-d H:i:s', $post_date, wp_timezone() );
+		if ( ! $dt || $dt->format( 'Y-m-d H:i:s' ) !== $post_date ) {
+			return self::error( 'rdp_invalid_post_date', __( 'post_date must use the Y-m-d H:i:s format in site time.', 'royal-draft-publisher' ), 422 );
+		}
+		// Require at least 120 seconds in the future so WordPress never auto-transitions 'future' to 'publish'.
+		if ( $dt->getTimestamp() <= ( time() + 120 ) ) {
+			return self::error( 'rdp_past_schedule_date', __( 'Scheduled post_date must be at least 2 minutes in the future so it cannot publish immediately.', 'royal-draft-publisher' ), 422 );
+		}
+		return $dt;
+	}
+
+	private static function settings_schedule_candidate( $settings ) {
+		if ( empty( $settings['schedule_enabled'] ) || '' === $settings['schedule_start_date'] ) {
+			return null;
+		}
+		$next = (string) $settings['schedule_next_date'];
+		if ( '' === $next || $next < $settings['schedule_start_date'] ) {
+			$next = (string) $settings['schedule_start_date'];
+		}
+		$time = ! empty( $settings['schedule_time'] ) ? (string) $settings['schedule_time'] : '09:00';
+		return array(
+			'date'      => $next,
+			'post_date' => $next . ' ' . $time . ':00',
+		);
+	}
+
+	private static function advance_schedule_next_date( $used_date_ymd ) {
+		$settings = self::settings();
+		if ( empty( $settings['schedule_enabled'] ) ) {
+			return;
+		}
+		$dt = DateTimeImmutable::createFromFormat( 'Y-m-d', $used_date_ymd, wp_timezone() );
+		if ( ! $dt ) {
+			return;
+		}
+		$interval                       = max( 1, min( 30, (int) $settings['schedule_interval_days'] ) );
+		$settings['schedule_next_date'] = $dt->modify( '+' . $interval . ' days' )->format( 'Y-m-d' );
+		self::save_settings( $settings );
 	}
 
 	private static function validate_slug( $slug ) {
@@ -1425,9 +1742,21 @@ final class Royal_Draft_Publisher {
 			return self::ok( array( 'post' => self::post_summary( $existing ), 'idempotent' => true ) );
 		}
 
-		$status = $request->get_param( 'status' );
-		if ( null !== $status && 'draft' !== $status ) {
-			return self::error( 'rdp_status_not_allowed', __( 'This API can only create drafts.', 'royal-draft-publisher' ), 422 );
+		$post_mode        = self::sanitize_post_mode( $settings['post_mode'] );
+		$allowed_statuses = self::allowed_post_statuses( $post_mode );
+		$raw_status       = $request->get_param( 'status' );
+		if ( null !== $raw_status ) {
+			if ( ! is_string( $raw_status ) || ! in_array( $raw_status, $allowed_statuses, true ) ) {
+				return self::error(
+					'rdp_status_not_allowed',
+					__( 'The requested post status is not permitted by the current plugin settings.', 'royal-draft-publisher' ),
+					422,
+					array( 'allowed_statuses' => $allowed_statuses )
+				);
+			}
+			$target_status = $raw_status;
+		} else {
+			$target_status = ( 'future' === $post_mode ) ? 'future' : 'draft';
 		}
 
 		$title   = sanitize_text_field( self::str_param( $request, 'title' ) );
@@ -1462,25 +1791,56 @@ final class Royal_Draft_Publisher {
 			return $category_ids;
 		}
 
-		$featured_id    = absint( $request->get_param( 'featured_media_id' ) );
+		$featured_id    = self::int_param( $request, 'featured_media_id' );
 		$featured_check = self::validate_featured_image( $featured_id, $slug );
 		if ( is_wp_error( $featured_check ) ) {
 			return $featured_check;
 		}
 
-		$post_id = wp_insert_post( wp_slash( array(
+		$post_date = self::parse_post_date( $request, true );
+		if ( is_wp_error( $post_date ) ) {
+			return $post_date;
+		}
+		$used_schedule_candidate = null;
+		if ( null === $post_date ) {
+			$candidate = self::settings_schedule_candidate( $settings );
+			if ( $candidate ) {
+				$post_date               = $candidate['post_date'];
+				$used_schedule_candidate = $candidate['date'];
+			}
+		}
+		if ( 'future' === $target_status ) {
+			$future_dt = self::validate_future_post_date( $post_date );
+			if ( is_wp_error( $future_dt ) ) {
+				return $future_dt;
+			}
+		}
+
+		$insert = array(
 			'post_type'     => 'post',
-			'post_status'   => 'draft',
+			'post_status'   => $target_status,
 			'post_author'   => (int) $settings['author_id'],
 			'post_title'    => $title,
 			'post_name'     => $slug,
 			'post_content'  => self::sanitize_content( $content ),
 			'post_excerpt'  => $excerpt,
 			'post_category' => $category_ids,
-		) ), true );
+		);
+		if ( null !== $post_date ) {
+			$dt                      = DateTimeImmutable::createFromFormat( 'Y-m-d H:i:s', $post_date, wp_timezone() );
+			$insert['post_date']     = $post_date;
+			$insert['post_date_gmt'] = gmdate( 'Y-m-d H:i:s', $dt->getTimestamp() );
+			$insert['edit_date']     = true;
+		}
+
+		$post_id = wp_insert_post( wp_slash( $insert ), true );
 
 		if ( is_wp_error( $post_id ) || ! $post_id ) {
-			return self::error( 'rdp_create_failed', __( 'The draft could not be created.', 'royal-draft-publisher' ), 500 );
+			return self::error( 'rdp_create_failed', __( 'The post could not be created.', 'royal-draft-publisher' ), 500 );
+		}
+
+		if ( null !== $used_schedule_candidate ) {
+			self::advance_schedule_next_date( $used_schedule_candidate );
 		}
 
 		$tag_ids = self::resolve_tags( $request->get_param( 'tags' ) );
@@ -1494,7 +1854,7 @@ final class Royal_Draft_Publisher {
 		update_post_meta( $post_id, '_rdp_source', 'royal-draft-publisher' );
 		$seo = self::apply_seo( $post_id, $request );
 
-		self::log( 'create_draft', 'success', $post_id, $slug );
+		self::log( 'future' === $target_status ? 'create_scheduled' : 'create_draft', 'success', $post_id, $slug );
 		return self::ok( array(
 			'post'       => self::post_summary( get_post( $post_id ) ),
 			'seo'        => $seo,
@@ -1511,25 +1871,42 @@ final class Royal_Draft_Publisher {
 	}
 
 	public static function route_update_post( $request ) {
+		$settings         = self::settings();
+		$post_mode        = self::sanitize_post_mode( $settings['post_mode'] );
+		$allowed_statuses = self::allowed_post_statuses( $post_mode );
+
 		$post = get_post( absint( $request['id'] ) );
 		if ( ! $post || 'post' !== $post->post_type ) {
 			return self::error( 'rdp_post_not_found', __( 'Post not found.', 'royal-draft-publisher' ), 404 );
 		}
-		if ( 'draft' !== $post->post_status ) {
+		if ( ! in_array( $post->post_status, $allowed_statuses, true ) ) {
 			return self::error(
 				'rdp_not_draft',
-				__( 'This API can only update drafts.', 'royal-draft-publisher' ),
+				__( 'This post status cannot be updated under the current plugin settings.', 'royal-draft-publisher' ),
 				409,
-				array( 'current_status' => $post->post_status )
+				array(
+					'current_status'   => $post->post_status,
+					'allowed_statuses' => $allowed_statuses,
+				)
 			);
 		}
-		$status = $request->get_param( 'status' );
-		if ( null !== $status && 'draft' !== $status ) {
-			return self::error( 'rdp_status_not_allowed', __( 'This API can only keep posts as drafts.', 'royal-draft-publisher' ), 422 );
+		$raw_status = $request->get_param( 'status' );
+		if ( null !== $raw_status ) {
+			if ( ! is_string( $raw_status ) || ! in_array( $raw_status, $allowed_statuses, true ) ) {
+				return self::error(
+					'rdp_status_not_allowed',
+					__( 'The requested post status is not permitted by the current plugin settings.', 'royal-draft-publisher' ),
+					422,
+					array( 'allowed_statuses' => $allowed_statuses )
+				);
+			}
+			$target_status = $raw_status;
+		} else {
+			$target_status = $post->post_status;
 		}
 
-		$update   = array( 'ID' => $post->ID, 'post_status' => 'draft' );
-		$has_work = false;
+		$update   = array( 'ID' => $post->ID, 'post_status' => $target_status );
+		$has_work = ( $target_status !== $post->post_status );
 
 		if ( null !== $request->get_param( 'title' ) ) {
 			$title = sanitize_text_field( self::str_param( $request, 'title' ) );
@@ -1582,7 +1959,7 @@ final class Royal_Draft_Publisher {
 		}
 
 		$featured_provided = null !== $request->get_param( 'featured_media_id' );
-		$final_featured    = $featured_provided ? absint( $request->get_param( 'featured_media_id' ) ) : (int) get_post_thumbnail_id( $post->ID );
+		$final_featured    = $featured_provided ? self::int_param( $request, 'featured_media_id' ) : (int) get_post_thumbnail_id( $post->ID );
 		$featured_check    = self::validate_featured_image( $final_featured, $final_slug );
 		if ( is_wp_error( $featured_check ) ) {
 			return $featured_check;
@@ -1590,6 +1967,33 @@ final class Royal_Draft_Publisher {
 		if ( $featured_provided ) {
 			$has_work = true;
 		}
+
+		$post_date_provided = null !== $request->get_param( 'post_date' );
+		$effective_date     = $post->post_date;
+		if ( $post_date_provided ) {
+			$post_date = self::parse_post_date( $request, false );
+			if ( is_wp_error( $post_date ) ) {
+				return $post_date;
+			}
+			$dt                      = DateTimeImmutable::createFromFormat( 'Y-m-d H:i:s', $post_date, wp_timezone() );
+			$update['post_date']     = $post_date;
+			$update['post_date_gmt'] = gmdate( 'Y-m-d H:i:s', $dt->getTimestamp() );
+			$update['edit_date']     = true;
+			$effective_date          = $post_date;
+			$has_work                = true;
+		}
+		if ( 'future' === $target_status ) {
+			$future_dt = self::validate_future_post_date( $effective_date );
+			if ( is_wp_error( $future_dt ) ) {
+				return $future_dt;
+			}
+			if ( ! $post_date_provided ) {
+				$update['post_date']     = $effective_date;
+				$update['post_date_gmt'] = gmdate( 'Y-m-d H:i:s', $future_dt->getTimestamp() );
+				$update['edit_date']     = true;
+			}
+		}
+
 		if ( null !== $request->get_param( 'tags' ) ) {
 			$has_work = true;
 		}
@@ -1604,7 +2008,7 @@ final class Royal_Draft_Publisher {
 
 		$result = wp_update_post( wp_slash( $update ), true );
 		if ( is_wp_error( $result ) || ! $result ) {
-			return self::error( 'rdp_update_failed', __( 'The draft could not be updated.', 'royal-draft-publisher' ), 500 );
+			return self::error( 'rdp_update_failed', __( 'The post could not be updated.', 'royal-draft-publisher' ), 500 );
 		}
 		if ( null !== $category_ids ) {
 			wp_set_post_terms( $post->ID, $category_ids, 'category', false );
@@ -1621,7 +2025,7 @@ final class Royal_Draft_Publisher {
 		}
 		$seo = self::apply_seo( $post->ID, $request );
 
-		self::log( 'update_draft', 'success', $post->ID, $final_slug );
+		self::log( 'future' === $target_status ? 'update_scheduled' : 'update_draft', 'success', $post->ID, $final_slug );
 		return self::ok( array(
 			'post' => self::post_summary( get_post( $post->ID ) ),
 			'seo'  => $seo,

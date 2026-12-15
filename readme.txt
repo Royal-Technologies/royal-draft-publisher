@@ -4,23 +4,25 @@ Tags: rest api, draft, publishing, api key
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 26.12.07
+Stable tag: 26.12.15
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Private, draft-only API for creating WordPress draft posts and uploading images with a scoped API key.
+Private REST API for creating WordPress draft or scheduled posts and uploading images with a scoped API key.
 
 == Description ==
 
-Royal Draft Publisher lets an authorized external tool create and update **draft** posts and upload images through the WordPress REST API, without a browser login.
+Royal Draft Publisher lets an authorized external tool create and update **draft** or **scheduled** posts and upload images through the WordPress REST API, without a browser login.
 
 Security by design:
 
-* Draft-only: there is no publish endpoint and no delete endpoint.
+* Configurable post mode: allow **Draft only** (default), **Schedule only** (`future` status), or **Draft & Schedule (Both)** from Settings.
+* Never publishes immediately and never deletes: `publish`, `private`, `pending`, and `trash` statuses are always rejected, and scheduled (`future`) posts strictly require a `post_date` at least 2 minutes in the future so WordPress can never auto-publish them on creation.
+* Optional automatic schedule date rule: set a First schedule date & time and Days between posts (1–30); each new post receives the next slot unless an explicit `post_date` is sent in the API request.
 * The API key is shown once; only a SHA-256 hash is stored.
 * HTTPS is required. The key is sent in a header, never in the URL.
 * Failed attempts are rate limited; overall use is limited to 120 requests per hour.
-* Drafts are created as one fixed author user (a dedicated Editor is recommended).
+* Posts are created as one fixed author user (a dedicated Editor is recommended; Schedule/Both modes verify `publish_posts` capability).
 * Categories must already exist; tags may be created.
 * Featured image filename must exactly match the post slug.
 * Image uploads are JPG, PNG or WebP only, with a size limit, and an existing filename is a conflict instead of a silent rename.
@@ -44,21 +46,21 @@ Base: `/wp-json/royal-draft/v1/`
 
 Send the key as `X-RDP-API-Key: <key>` or `Authorization: Bearer <key>`.
 
-* `GET /ping` — verify key, site, author, SEO plugin and limits.
+* `GET /ping` — verify key, site, author, allowed post mode (`draft`, `future`, `both`), schedule rule status, SEO plugin and limits.
 * `GET /categories` — list existing categories.
 * `GET /check-slug?slug=...` — check whether a slug is already used.
 * `POST /media` — multipart upload, field `file`; optional `alt_text`, `title`, `caption`, `purpose` (`featured` or `inline`), `client_request_id`.
-* `POST /posts` — JSON: `title`, `content`, `slug`, `category_slugs`, `client_request_id` required; optional `excerpt`, `tags`, `featured_media_id`, `seo_title`, `meta_description`, `focus_keyword`. Status is always forced to draft.
+* `POST /posts` — JSON: `title`, `content`, `slug`, `category_slugs`, `client_request_id` required; optional `status` (`draft` or `future` when permitted by Settings), `post_date` (`Y-m-d H:i:s` in site timezone), `excerpt`, `tags`, `featured_media_id`, `seo_title`, `meta_description`, `focus_keyword`.
 * `GET /posts/{id}` — draft/post summary for verification.
-* `POST /posts/{id}` — update a draft only. Published posts cannot be changed.
+* `POST /posts/{id}` — update a post in an allowed status (`draft` and/or `future` per Settings). Published posts can never be changed.
 
 `client_request_id` makes retries safe: repeating a create request with the same ID returns the original draft instead of creating a duplicate.
 
 == Frequently Asked Questions ==
 
-= Can the API publish a post? =
+= Can the API publish a post immediately? =
 
-No. Version 1 is draft-only. A person reviews and publishes each draft in WordPress.
+No. By default the API is Draft-Only. Even if you enable Schedule-Only or Draft & Schedule mode in Settings, the API only permits `draft` or `future` (scheduled at least 2 minutes ahead in site time) and never permits `publish` or immediate publishing.
 
 = What happens if the key leaks? =
 
@@ -73,6 +75,11 @@ The API only works over HTTPS. Make sure the site URL uses https:// and the cert
 An image with the exact same filename already exists. The plugin never renames uploads silently, so featured image filenames stay exactly equal to the post slug.
 
 == Changelog ==
+
+= 26.12.15 =
+* Feature: Added configurable Allowed Post Mode in Settings (`Draft only`, `Schedule only`, or `Draft & Schedule`) with capability checks (`publish_posts` required for scheduling modes) and strict server-side status enforcement.
+* Feature: Added optional `post_date` (`Y-m-d H:i:s` in site timezone) on `POST /posts` and `POST /posts/{id}`, plus automatic Schedule Date Rules (`Schedule date in drafts / posts` toggle, First schedule date & time, Days between posts 1–30, live next-slot preview, and queue reset option).
+* Security: Enforced a minimum 120-second future buffer on `future` posts (with `post_date_gmt` and `edit_date` handling) so WordPress can never auto-publish a scheduled post immediately; rejected non-scalar `post_date`/`featured_media_id` inputs; and deferred advancing `schedule_next_date` until after `wp_insert_post()` succeeds.
 
 = 26.12.07 =
 * Feature: Modernized Settings > Royal Draft Publisher UI with same-page AJAX actions, SweetAlert2 progress & one-time API key reveal popups, one-click Delete API key, Clear log, and GitHub Releases auto-updater.

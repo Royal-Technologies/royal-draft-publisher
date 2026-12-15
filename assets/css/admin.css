@@ -318,6 +318,58 @@
 	color: var(--rdp-muted);
 }
 
+.rdp-schedule-box {
+	border: 1px solid var(--rdp-border);
+	border-radius: 11px;
+	background: var(--rdp-bg);
+	padding: 14px 16px;
+}
+
+.rdp-toggle-row--flush {
+	border: none;
+	padding: 0;
+	background: transparent;
+}
+
+.rdp-schedule-fields {
+	margin-top: 16px;
+	padding-top: 16px;
+	border-top: 1px solid var(--rdp-border);
+}
+
+.rdp-datetime-row {
+	display: grid;
+	grid-template-columns: 1fr 140px;
+	gap: 10px;
+}
+
+@media (max-width: 520px) {
+	.rdp-datetime-row {
+		grid-template-columns: 1fr;
+	}
+}
+
+.rdp-next-slot {
+	margin-top: 10px;
+	padding: 8px 12px;
+	border-radius: 8px;
+	background: #eef2ff;
+	border: 1px solid #c7d2fe;
+	color: #3730a3;
+	font-size: 12.5px;
+	font-weight: 600;
+}
+
+.rdp-checkbox-inline {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 10px;
+	font-size: 12.5px;
+	color: var(--rdp-muted);
+	cursor: pointer;
+}
+
 /* Switch */
 .rdp-switch {
 	position: relative;
