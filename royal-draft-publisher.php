@@ -4,7 +4,7 @@
  * Plugin URI:        https://github.com/Royal-Technologies/royal-draft-publisher
  * Update URI:        https://github.com/Royal-Technologies/royal-draft-publisher
  * Description:       Private REST API for creating WordPress draft or scheduled posts and uploading featured images with a scoped API key. No immediate publish or delete endpoint.
- * Version:           26.12.19
+ * Version:           26.12.19.1
  * Author:            Royal Technologies
  * Author URI:        https://www.royaltechbd.com/
  * License:           GPL-2.0-or-later
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'RDP_VERSION', '26.12.19' );
+define( 'RDP_VERSION', '26.12.19.1' );
 define( 'RDP_FILE', __FILE__ );
 define( 'RDP_OPTION', 'rdp_settings' );
 define( 'RDP_LOG_OPTION', 'rdp_log' );
@@ -91,6 +91,7 @@ final class Royal_Draft_Publisher {
 			'schedule_time'          => '09:00',
 			'schedule_interval_days' => 1,
 			'schedule_next_date'     => '',
+			'allowed_taxonomies'     => array(),
 		);
 	}
 
@@ -320,6 +321,7 @@ final class Royal_Draft_Publisher {
 				'schedule_time'          => (string) $settings['schedule_time'],
 				'schedule_interval_days' => (int) $settings['schedule_interval_days'],
 				'schedule_next_date'     => (string) $settings['schedule_next_date'],
+				'allowed_taxonomies'     => self::active_allowed_taxonomies( $settings ),
 				'api_base'               => rest_url( RDP_NAMESPACE ),
 				'log'                    => array_slice( self::log_entries(), 0, 20 ),
 			),
@@ -361,9 +363,11 @@ final class Royal_Draft_Publisher {
 		$api_base         = rest_url( RDP_NAMESPACE );
 		$post_mode        = self::sanitize_post_mode( $settings['post_mode'] );
 		$rate_limit       = self::rate_limit_status( $settings );
-		$schedule_enabled = ! empty( $settings['schedule_enabled'] );
-		$next_date        = '' !== (string) $settings['schedule_next_date'] ? (string) $settings['schedule_next_date'] : (string) $settings['schedule_start_date'];
-		$warn_notices     = array( 'noauthor', 'nopublishcap', 'badschedule', 'nokey' );
+		$schedule_enabled  = ! empty( $settings['schedule_enabled'] );
+		$next_date         = '' !== (string) $settings['schedule_next_date'] ? (string) $settings['schedule_next_date'] : (string) $settings['schedule_start_date'];
+		$custom_taxonomies = self::available_custom_taxonomies();
+		$active_taxonomies = self::active_allowed_taxonomies( $settings );
+		$warn_notices      = array( 'noauthor', 'nopublishcap', 'badschedule', 'nokey' );
 		?>
 		<div class="wrap rdp-wrap">
 			<div class="rdp-hero">
@@ -541,6 +545,49 @@ final class Royal_Draft_Publisher {
 										</div>
 									</div>
 								</div>
+							</div>
+
+							<div class="rdp-field">
+								<label class="rdp-field-label"><?php esc_html_e( 'Allowed custom taxonomies', 'royal-draft-publisher' ); ?></label>
+								<div class="rdp-taxonomy-box">
+									<?php if ( empty( $custom_taxonomies ) ) : ?>
+										<p class="rdp-taxonomy-empty"><?php esc_html_e( 'No additional taxonomies are registered for posts on this site.', 'royal-draft-publisher' ); ?></p>
+									<?php else : ?>
+										<div class="rdp-taxonomy-list">
+											<?php foreach ( $custom_taxonomies as $tax_slug => $tax_obj ) : ?>
+												<?php
+												$tax_label = ( isset( $tax_obj->labels->name ) && is_string( $tax_obj->labels->name ) && '' !== $tax_obj->labels->name )
+													? $tax_obj->labels->name
+													: $tax_slug;
+												$term_count = wp_count_terms( array( 'taxonomy' => $tax_slug, 'hide_empty' => false ) );
+												$term_count = is_wp_error( $term_count ) ? 0 : (int) $term_count;
+												$is_checked = in_array( $tax_slug, $active_taxonomies, true );
+												$input_id   = 'rdp-tax-' . sanitize_html_class( $tax_slug );
+												?>
+												<label class="rdp-taxonomy-item" for="<?php echo esc_attr( $input_id ); ?>">
+													<input id="<?php echo esc_attr( $input_id ); ?>" type="checkbox" name="allowed_taxonomies[]" value="<?php echo esc_attr( $tax_slug ); ?>" <?php checked( $is_checked ); ?> />
+													<span class="rdp-taxonomy-meta">
+														<span class="rdp-taxonomy-name"><?php echo esc_html( $tax_label ); ?></span>
+														<span class="rdp-taxonomy-sub">
+															<code><?php echo esc_html( $tax_slug ); ?></code>
+															&middot;
+															<code><?php echo esc_html( $tax_slug . '_slugs' ); ?></code>
+															&middot;
+															<?php
+															printf(
+																/* translators: %d: number of terms in this taxonomy. */
+																esc_html( _n( '%d term', '%d terms', $term_count, 'royal-draft-publisher' ) ),
+																(int) $term_count
+															);
+															?>
+														</span>
+													</span>
+												</label>
+											<?php endforeach; ?>
+										</div>
+									<?php endif; ?>
+								</div>
+								<p class="rdp-field-desc"><?php esc_html_e( 'Checked taxonomies can be set or replaced via the API using existing term slugs only (via "<taxonomy>_slugs" or "taxonomies"). New terms are never auto-created. Categories and tags remain separately managed.', 'royal-draft-publisher' ); ?></p>
 							</div>
 
 							<div class="rdp-field">
@@ -882,6 +929,11 @@ final class Royal_Draft_Publisher {
 		$settings['schedule_time']          = $schedule_time;
 		$settings['schedule_interval_days'] = $schedule_interval_days;
 		$settings['schedule_next_date']     = $schedule_next_date;
+		if ( array_key_exists( 'allowed_taxonomies', $extra ) ) {
+			$settings['allowed_taxonomies'] = self::sanitize_allowed_taxonomies_for_save( $extra['allowed_taxonomies'] );
+		} else {
+			$settings['allowed_taxonomies'] = self::active_allowed_taxonomies( $settings );
+		}
 
 		self::save_settings( $settings );
 		return $settings;
@@ -954,6 +1006,8 @@ final class Royal_Draft_Publisher {
 		$schedule_interval = isset( $_POST['schedule_interval_days'] ) ? absint( $_POST['schedule_interval_days'] ) : 1;
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$schedule_reset_next = ! empty( $_POST['schedule_reset_next'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- nonce checked above; sanitized by saved_allowed_taxonomies().
+		$allowed_taxonomies = isset( $_POST['allowed_taxonomies'] ) ? self::saved_allowed_taxonomies( wp_unslash( $_POST['allowed_taxonomies'] ) ) : array();
 
 		$result = self::perform_save_settings(
 			$enabled,
@@ -967,6 +1021,7 @@ final class Royal_Draft_Publisher {
 				'schedule_time'          => $schedule_time,
 				'schedule_interval_days' => $schedule_interval,
 				'schedule_reset_next'    => $schedule_reset_next,
+				'allowed_taxonomies'     => $allowed_taxonomies,
 			)
 		);
 		if ( is_wp_error( $result ) ) {
@@ -1031,6 +1086,8 @@ final class Royal_Draft_Publisher {
 		$schedule_interval = isset( $_POST['schedule_interval_days'] ) ? absint( $_POST['schedule_interval_days'] ) : 1;
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$schedule_reset_next = ! empty( $_POST['schedule_reset_next'] ) && '0' !== (string) $_POST['schedule_reset_next'];
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- nonce checked above; sanitized by saved_allowed_taxonomies().
+		$allowed_taxonomies = isset( $_POST['allowed_taxonomies'] ) ? self::saved_allowed_taxonomies( wp_unslash( $_POST['allowed_taxonomies'] ) ) : array();
 
 		$result = self::perform_save_settings(
 			$enabled,
@@ -1044,6 +1101,7 @@ final class Royal_Draft_Publisher {
 				'schedule_time'          => $schedule_time,
 				'schedule_interval_days' => $schedule_interval,
 				'schedule_reset_next'    => $schedule_reset_next,
+				'allowed_taxonomies'     => $allowed_taxonomies,
 			)
 		);
 		if ( is_wp_error( $result ) ) {
@@ -1332,6 +1390,7 @@ final class Royal_Draft_Publisher {
 			'draft_only'           => ( 'draft' === $post_mode ),
 			'post_mode'            => $post_mode,
 			'allowed_statuses'     => $allowed_statuses,
+			'allowed_taxonomies'   => self::active_allowed_taxonomies( $settings ),
 			'schedule_enabled'     => ! empty( $settings['schedule_enabled'] ),
 			'schedule_next'        => $candidate ? $candidate['post_date'] : '',
 			'site_timezone'        => wp_timezone_string(),
@@ -1705,6 +1764,244 @@ final class Royal_Draft_Publisher {
 		return array_values( array_unique( $ids ) );
 	}
 
+	private static function excluded_custom_taxonomies() {
+		return array( 'category', 'post_tag', 'post_format', 'post_translations' );
+	}
+
+	private static function available_custom_taxonomies() {
+		$taxonomies = get_object_taxonomies( 'post', 'objects' );
+		if ( ! is_array( $taxonomies ) ) {
+			return array();
+		}
+		$excluded = self::excluded_custom_taxonomies();
+		$out      = array();
+		foreach ( $taxonomies as $slug => $tax ) {
+			if ( ! is_object( $tax ) ) {
+				continue;
+			}
+			$slug = sanitize_key( (string) $slug );
+			if ( '' === $slug || in_array( $slug, $excluded, true ) || ! empty( $tax->_builtin ) ) {
+				continue;
+			}
+			if ( empty( $tax->show_ui ) && empty( $tax->public ) && 'language' !== $slug ) {
+				continue;
+			}
+			$out[ $slug ] = $tax;
+		}
+		ksort( $out );
+		return $out;
+	}
+
+	private static function saved_allowed_taxonomies( $raw ) {
+		if ( ! is_array( $raw ) ) {
+			return array();
+		}
+		$excluded = self::excluded_custom_taxonomies();
+		$out      = array();
+		foreach ( $raw as $slug ) {
+			if ( ! is_scalar( $slug ) ) {
+				continue;
+			}
+			$slug = sanitize_key( (string) $slug );
+			if ( '' !== $slug && ! in_array( $slug, $excluded, true ) ) {
+				$out[] = $slug;
+			}
+		}
+		return array_values( array_unique( $out ) );
+	}
+
+	private static function sanitize_allowed_taxonomies_for_save( $raw ) {
+		$available = array_keys( self::available_custom_taxonomies() );
+		$saved     = self::saved_allowed_taxonomies( $raw );
+		return array_values( array_intersect( $saved, $available ) );
+	}
+
+	private static function active_allowed_taxonomies( $settings ) {
+		$available = array_keys( self::available_custom_taxonomies() );
+		$saved     = self::saved_allowed_taxonomies( isset( $settings['allowed_taxonomies'] ) ? $settings['allowed_taxonomies'] : array() );
+		return array_values( array_intersect( $saved, $available ) );
+	}
+
+	private static function resolve_taxonomy_terms( $taxonomy, $slugs ) {
+		if ( ! taxonomy_exists( $taxonomy ) || ! is_object_in_taxonomy( 'post', $taxonomy ) ) {
+			return self::error(
+				'rdp_taxonomy_not_found',
+				sprintf(
+					/* translators: %s: taxonomy slug. */
+					__( 'The "%s" taxonomy is not currently registered for posts on this site.', 'royal-draft-publisher' ),
+					$taxonomy
+				),
+				422,
+				array( 'taxonomy' => $taxonomy )
+			);
+		}
+		if ( ! is_array( $slugs ) ) {
+			return self::error(
+				'rdp_invalid_taxonomy_slugs',
+				sprintf(
+					/* translators: %s: taxonomy slug. */
+					__( 'Slugs for taxonomy "%s" must be provided as an array.', 'royal-draft-publisher' ),
+					$taxonomy
+				),
+				422,
+				array( 'taxonomy' => $taxonomy )
+			);
+		}
+		if ( empty( $slugs ) ) {
+			return array();
+		}
+		$ids     = array();
+		$missing = array();
+		foreach ( array_slice( $slugs, 0, 20 ) as $raw_slug ) {
+			$slug = is_scalar( $raw_slug ) ? sanitize_title( (string) $raw_slug ) : '';
+			$term = '' !== $slug ? get_term_by( 'slug', $slug, $taxonomy ) : false;
+			if ( $term && ! is_wp_error( $term ) && isset( $term->term_id ) ) {
+				$ids[] = (int) $term->term_id;
+			} else {
+				$missing[] = $slug;
+			}
+		}
+		if ( $missing ) {
+			return self::error(
+				'rdp_term_not_found',
+				sprintf(
+					/* translators: %s: taxonomy slug. */
+					__( 'Some terms do not exist in the "%s" taxonomy. Create them in WordPress first.', 'royal-draft-publisher' ),
+					$taxonomy
+				),
+				422,
+				array(
+					'taxonomy'      => $taxonomy,
+					'missing_terms' => $missing,
+				)
+			);
+		}
+		return array_values( array_unique( $ids ) );
+	}
+
+	private static function taxonomy_access_error( $taxonomy, $saved_raw, $active ) {
+		if ( in_array( $taxonomy, $saved_raw, true ) ) {
+			return self::error(
+				'rdp_taxonomy_not_found',
+				sprintf(
+					/* translators: %s: taxonomy slug. */
+					__( 'The "%s" taxonomy is not currently registered for posts on this site.', 'royal-draft-publisher' ),
+					$taxonomy
+				),
+				422,
+				array( 'taxonomy' => $taxonomy )
+			);
+		}
+		return self::error(
+			'rdp_taxonomy_not_allowed',
+			sprintf(
+				/* translators: %s: taxonomy slug. */
+				__( 'Taxonomy "%s" is not enabled in plugin settings.', 'royal-draft-publisher' ),
+				$taxonomy
+			),
+			422,
+			array(
+				'taxonomy'           => $taxonomy,
+				'allowed_taxonomies' => $active,
+			)
+		);
+	}
+
+	private static function parse_and_resolve_taxonomies( $request, $settings ) {
+		$available = array_keys( self::available_custom_taxonomies() );
+		$saved_raw = self::saved_allowed_taxonomies( isset( $settings['allowed_taxonomies'] ) ? $settings['allowed_taxonomies'] : array() );
+		$active    = array_values( array_intersect( $saved_raw, $available ) );
+		$excluded  = self::excluded_custom_taxonomies();
+		$requested = array();
+
+		$raw_map = $request->get_param( 'taxonomies' );
+		if ( null !== $raw_map ) {
+			if ( ! is_array( $raw_map ) ) {
+				return self::error(
+					'rdp_invalid_taxonomies',
+					__( 'taxonomies must be an object mapping taxonomy slugs to arrays of term slugs.', 'royal-draft-publisher' ),
+					422
+				);
+			}
+			foreach ( $raw_map as $raw_tax => $raw_slugs ) {
+				if ( ! is_string( $raw_tax ) ) {
+					return self::error(
+						'rdp_invalid_taxonomies',
+						__( 'taxonomies keys must be taxonomy slug strings.', 'royal-draft-publisher' ),
+						422
+					);
+				}
+				$tax_slug = sanitize_key( $raw_tax );
+				if ( '' === $tax_slug || $tax_slug !== $raw_tax || in_array( $tax_slug, $excluded, true ) || ! in_array( $tax_slug, $active, true ) ) {
+					return self::taxonomy_access_error( $raw_tax, $saved_raw, $active );
+				}
+				$requested[ $tax_slug ] = $raw_slugs;
+			}
+		}
+
+		$shortcut_candidates = array_unique( array_merge( $available, $saved_raw, array( 'language' ) ) );
+		foreach ( $shortcut_candidates as $tax_slug ) {
+			if ( in_array( $tax_slug, $excluded, true ) ) {
+				continue;
+			}
+			$raw_slugs = $request->get_param( $tax_slug . '_slugs' );
+			if ( null === $raw_slugs ) {
+				continue;
+			}
+			if ( ! in_array( $tax_slug, $active, true ) ) {
+				return self::taxonomy_access_error( $tax_slug, $saved_raw, $active );
+			}
+			if ( array_key_exists( $tax_slug, $requested ) ) {
+				return self::error(
+					'rdp_duplicate_taxonomy_param',
+					sprintf(
+						/* translators: %s: taxonomy slug. */
+						__( 'Provide "%1$s" either inside "taxonomies" or via "%1$s_slugs", not both.', 'royal-draft-publisher' ),
+						$tax_slug
+					),
+					422,
+					array( 'taxonomy' => $tax_slug )
+				);
+			}
+			$requested[ $tax_slug ] = $raw_slugs;
+		}
+
+		$resolved = array();
+		foreach ( $requested as $tax_slug => $raw_slugs ) {
+			$term_ids = self::resolve_taxonomy_terms( $tax_slug, $raw_slugs );
+			if ( is_wp_error( $term_ids ) ) {
+				return $term_ids;
+			}
+			$resolved[ $tax_slug ] = $term_ids;
+		}
+		return $resolved;
+	}
+
+	private static function apply_post_taxonomies( $post_id, $resolved_taxonomies, $skip_empty = false ) {
+		foreach ( $resolved_taxonomies as $tax_slug => $term_ids ) {
+			if ( $skip_empty && empty( $term_ids ) ) {
+				continue;
+			}
+			$result = wp_set_post_terms( $post_id, $term_ids, $tax_slug, false );
+			if ( is_wp_error( $result ) ) {
+				return self::error(
+					'rdp_taxonomy_assign_failed',
+					sprintf(
+						/* translators: %s: taxonomy slug. */
+						__( 'Could not assign terms for the "%s" taxonomy.', 'royal-draft-publisher' ),
+						$tax_slug
+					),
+					500,
+					array(
+						'post_id'  => (int) $post_id,
+						'taxonomy' => $tax_slug,
+					)
+				);
+			}
+		}
+		return true;
+	}
+
 	private static function validate_featured_image( $media_id, $slug ) {
 		$media_id = absint( $media_id );
 		if ( ! $media_id ) {
@@ -1802,6 +2099,26 @@ final class Royal_Draft_Publisher {
 				$tags[] = $term->name;
 			}
 		}
+		$taxonomies        = new stdClass();
+		$active_taxonomies = self::active_allowed_taxonomies( self::settings() );
+		if ( ! empty( $active_taxonomies ) ) {
+			$tax_map = array();
+			foreach ( $active_taxonomies as $tax_slug ) {
+				$terms = get_the_terms( $post->ID, $tax_slug );
+				$items = array();
+				if ( is_array( $terms ) ) {
+					foreach ( $terms as $term ) {
+						$items[] = array(
+							'id'   => (int) $term->term_id,
+							'name' => $term->name,
+							'slug' => $term->slug,
+						);
+					}
+				}
+				$tax_map[ $tax_slug ] = $items;
+			}
+			$taxonomies = $tax_map;
+		}
 		$thumbnail_id = (int) get_post_thumbnail_id( $post->ID );
 		$plain        = trim( wp_strip_all_tags( $post->post_content ) );
 		$words        = '' === $plain ? 0 : count( preg_split( '/\s+/u', $plain ) );
@@ -1815,6 +2132,7 @@ final class Royal_Draft_Publisher {
 			'excerpt'        => $post->post_excerpt,
 			'categories'     => $categories,
 			'tags'           => $tags,
+			'taxonomies'     => $taxonomies,
 			'featured_media' => $thumbnail_id ? self::media_summary( $thumbnail_id ) : null,
 			'seo'            => self::read_seo( $post->ID ),
 			'content_length' => mb_strlen( $post->post_content ),
@@ -1961,6 +2279,11 @@ final class Royal_Draft_Publisher {
 			return $category_ids;
 		}
 
+		$resolved_taxonomies = self::parse_and_resolve_taxonomies( $request, $settings );
+		if ( is_wp_error( $resolved_taxonomies ) ) {
+			return $resolved_taxonomies;
+		}
+
 		$featured_id    = self::int_param( $request, 'featured_media_id' );
 		$featured_check = self::validate_featured_image( $featured_id, $slug );
 		if ( is_wp_error( $featured_check ) ) {
@@ -2023,6 +2346,12 @@ final class Royal_Draft_Publisher {
 		update_post_meta( $post_id, '_rdp_client_request_id', $request_id );
 		update_post_meta( $post_id, '_rdp_source', 'royal-draft-publisher' );
 		$seo = self::apply_seo( $post_id, $request );
+
+		$taxonomy_apply = self::apply_post_taxonomies( $post_id, $resolved_taxonomies, true );
+		if ( is_wp_error( $taxonomy_apply ) ) {
+			self::log( 'future' === $target_status ? 'create_scheduled' : 'create_draft', 'taxonomy_error', $post_id, $slug );
+			return $taxonomy_apply;
+		}
 
 		self::log( 'future' === $target_status ? 'create_scheduled' : 'create_draft', 'success', $post_id, $slug );
 		return self::ok( array(
@@ -2128,6 +2457,14 @@ final class Royal_Draft_Publisher {
 			$has_work = true;
 		}
 
+		$resolved_taxonomies = self::parse_and_resolve_taxonomies( $request, $settings );
+		if ( is_wp_error( $resolved_taxonomies ) ) {
+			return $resolved_taxonomies;
+		}
+		if ( ! empty( $resolved_taxonomies ) ) {
+			$has_work = true;
+		}
+
 		$featured_provided = null !== $request->get_param( 'featured_media_id' );
 		$final_featured    = $featured_provided ? self::int_param( $request, 'featured_media_id' ) : (int) get_post_thumbnail_id( $post->ID );
 		$featured_check    = self::validate_featured_image( $final_featured, $final_slug );
@@ -2185,6 +2522,13 @@ final class Royal_Draft_Publisher {
 		}
 		if ( null !== $request->get_param( 'tags' ) ) {
 			wp_set_post_terms( $post->ID, self::resolve_tags( $request->get_param( 'tags' ) ), 'post_tag', false );
+		}
+		if ( ! empty( $resolved_taxonomies ) ) {
+			$taxonomy_apply = self::apply_post_taxonomies( $post->ID, $resolved_taxonomies, false );
+			if ( is_wp_error( $taxonomy_apply ) ) {
+				self::log( 'future' === $target_status ? 'update_scheduled' : 'update_draft', 'taxonomy_error', $post->ID, $final_slug );
+				return $taxonomy_apply;
+			}
 		}
 		if ( $featured_provided ) {
 			if ( $final_featured ) {

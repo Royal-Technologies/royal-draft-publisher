@@ -370,6 +370,79 @@
 	cursor: pointer;
 }
 
+.rdp-taxonomy-box {
+	border: 1px solid var(--rdp-border);
+	border-radius: 11px;
+	background: var(--rdp-bg);
+	padding: 12px 14px;
+}
+
+.rdp-taxonomy-empty {
+	margin: 0;
+	font-size: 12.5px;
+	color: var(--rdp-muted);
+}
+
+.rdp-taxonomy-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.rdp-taxonomy-item {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	padding: 9px 11px;
+	border: 1px solid var(--rdp-border);
+	border-radius: 9px;
+	background: #ffffff;
+	cursor: pointer;
+	transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.rdp-taxonomy-item:hover {
+	border-color: #c7d2fe;
+	background: #f8faff;
+}
+
+.rdp-taxonomy-item input[type="checkbox"] {
+	margin: 2px 0 0;
+	flex-shrink: 0;
+}
+
+.rdp-taxonomy-meta {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	min-width: 0;
+}
+
+.rdp-taxonomy-name {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--rdp-text);
+	line-height: 1.3;
+}
+
+.rdp-taxonomy-sub {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 5px;
+	font-size: 11.5px;
+	color: var(--rdp-muted);
+	line-height: 1.4;
+}
+
+.rdp-taxonomy-sub code {
+	background: #f1f5f9;
+	padding: 1px 6px;
+	border-radius: 5px;
+	font-size: 11px;
+	color: #334155;
+}
+
 .rdp-usage-bar {
 	display: flex;
 	align-items: center;

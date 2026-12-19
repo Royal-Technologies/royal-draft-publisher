@@ -114,7 +114,14 @@
 		body.append('nonce', rdpAdmin.nonce);
 		if (extraParams) {
 			Object.keys(extraParams).forEach(function (key) {
-				body.append(key, extraParams[key]);
+				var value = extraParams[key];
+				if (Array.isArray(value)) {
+					value.forEach(function (item) {
+						body.append(key, item);
+					});
+				} else {
+					body.append(key, value);
+				}
 			});
 		}
 		return fetch(rdpAdmin.ajaxUrl, {
@@ -299,6 +306,12 @@
 		}
 		if (scheduleResetInput) {
 			scheduleResetInput.checked = false;
+		}
+		if (form && Array.isArray(data.allowed_taxonomies)) {
+			var taxInputs = form.querySelectorAll('input[name="allowed_taxonomies[]"]');
+			taxInputs.forEach(function (input) {
+				input.checked = data.allowed_taxonomies.indexOf(input.value) !== -1;
+			});
 		}
 		syncAuthorWarning();
 		syncScheduleFields();
@@ -550,6 +563,10 @@
 		form.addEventListener('submit', function (e) {
 			e.preventDefault();
 			var orig = saveBtn ? saveBtn.innerHTML : '';
+			var selectedTaxonomies = [];
+			form.querySelectorAll('input[name="allowed_taxonomies[]"]:checked').forEach(function (input) {
+				selectedTaxonomies.push(input.value);
+			});
 			setBtnLoading(saveBtn, true, i18n.saving || 'Saving...');
 
 			postAjax('rdp_save_settings', {
@@ -562,7 +579,8 @@
 				schedule_start_date: scheduleStartInput ? scheduleStartInput.value : '',
 				schedule_time: scheduleTimeInput ? scheduleTimeInput.value : '09:00',
 				schedule_interval_days: scheduleIntervalInput ? scheduleIntervalInput.value : '1',
-				schedule_reset_next: scheduleResetInput && scheduleResetInput.checked ? '1' : '0'
+				schedule_reset_next: scheduleResetInput && scheduleResetInput.checked ? '1' : '0',
+				'allowed_taxonomies[]': selectedTaxonomies
 			}).then(function (data) {
 				updateHeroAndKeyUi(data);
 				showToast('success', data.message || i18n.saved || 'Settings saved.');

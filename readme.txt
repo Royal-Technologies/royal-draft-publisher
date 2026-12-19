@@ -4,7 +4,7 @@ Tags: rest api, draft, publishing, api key
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 26.12.19
+Stable tag: 26.12.19.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,6 +24,7 @@ Security by design:
 * Failed attempts are rate limited per IP; overall valid API usage is configurable per UTC hour (10–5000 requests/hour, default 120) with live usage display and one-click manual counter reset in Settings.
 * Posts are created as one fixed author user (a dedicated Editor is recommended; Schedule/Both modes verify `publish_posts` capability).
 * Categories must already exist; tags may be created.
+* Optional custom post taxonomies (such as `language`) are opt-in via checkboxes in Settings and only accept existing term slugs (never auto-created).
 * Featured image filename must exactly match the post slug.
 * Image uploads are JPG, PNG or WebP only, with a size limit, and an existing filename is a conflict instead of a silent rename.
 * A request log records time, action, result and object ID — never the key or post content.
@@ -46,13 +47,13 @@ Base: `/wp-json/royal-draft/v1/`
 
 Send the key as `X-RDP-API-Key: <key>` or `Authorization: Bearer <key>`.
 
-* `GET /ping` — verify key, site, author, allowed post mode (`draft`, `future`, `both`), schedule rule status, SEO plugin, image limit, and hourly rate-limit quota (`rate_limit_per_hour`, `rate_limit_used`, `rate_limit_remaining`, `retry_after_seconds`).
+* `GET /ping` — verify key, site, author, allowed post mode (`draft`, `future`, `both`), allowed custom taxonomies (`allowed_taxonomies`), schedule rule status, SEO plugin, image limit, and hourly rate-limit quota (`rate_limit_per_hour`, `rate_limit_used`, `rate_limit_remaining`, `retry_after_seconds`).
 * `GET /categories` — list existing categories.
 * `GET /check-slug?slug=...` — check whether a slug is already used.
 * `POST /media` — multipart upload, field `file`; optional `alt_text`, `title`, `caption`, `purpose` (`featured` or `inline`), `client_request_id`.
-* `POST /posts` — JSON: `title`, `content`, `slug`, `category_slugs`, `client_request_id` required; optional `status` (`draft` or `future` when permitted by Settings), `post_date` (`Y-m-d H:i:s` in site timezone), `excerpt`, `tags`, `featured_media_id`, `seo_title`, `meta_description`, `focus_keyword`.
+* `POST /posts` — JSON: `title`, `content`, `slug`, `category_slugs`, `client_request_id` required; optional `status` (`draft` or `future` when permitted by Settings), `post_date` (`Y-m-d H:i:s` in site timezone), `excerpt`, `tags`, `taxonomies` (object mapping enabled taxonomy slug to array of existing term slugs) or `<taxonomy>_slugs` shortcuts (e.g. `language_slugs`), `featured_media_id`, `seo_title`, `meta_description`, `focus_keyword`.
 * `GET /posts/{id}` — draft/post summary for verification.
-* `POST /posts/{id}` — update a post in an allowed status (`draft` and/or `future` per Settings). Published posts can never be changed.
+* `POST /posts/{id}` — update a post in an allowed status (`draft` and/or `future` per Settings), including optional `taxonomies` or `<taxonomy>_slugs` for enabled custom taxonomies (pass `[]` to clear terms for that taxonomy). Published posts can never be changed.
 
 `client_request_id` makes retries safe: repeating a create request with the same ID returns the original draft instead of creating a duplicate.
 
@@ -75,6 +76,11 @@ The API only works over HTTPS. Make sure the site URL uses https:// and the cert
 An image with the exact same filename already exists. The plugin never renames uploads silently, so featured image filenames stay exactly equal to the post slug.
 
 == Changelog ==
+
+= 26.12.19.1 =
+* Feature: Added Allowed custom taxonomies checkboxes in Settings > Royal Draft Publisher so site admins can opt in to which custom post taxonomies (e.g. `language` or other custom taxonomies registered for `post`) may be changed via the REST API. Built-in `category`, `post_tag`, `post_format`, and internal `post_translations` remain excluded.
+* Feature: Added support for setting or replacing enabled custom taxonomy terms on `POST /posts` and `POST /posts/{id}` via `<taxonomy>_slugs` (such as `language_slugs: ["english"]` or `["bangla"]`) or `taxonomies` (such as `{"language": ["bangla"]}`). Existing term slugs are resolved to integer term IDs and assigned with `wp_set_post_terms()` (no auto-creation; pass `[]` on update to clear terms).
+* Improvement: Exposed `allowed_taxonomies` in `GET /ping` and assigned custom taxonomy terms under `post.taxonomies` in post summaries.
 
 = 26.12.19 =
 * Feature: Made the hourly API request limit configurable in Settings (10–5000 requests per UTC hour, default 120) with a high-limit server-load notice above 600 req/hour and dynamic endpoint chip display.
