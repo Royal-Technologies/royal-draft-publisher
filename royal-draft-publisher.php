@@ -4,7 +4,7 @@
  * Plugin URI:        https://github.com/Royal-Technologies/royal-draft-publisher
  * Update URI:        https://github.com/Royal-Technologies/royal-draft-publisher
  * Description:       Private REST API for creating WordPress draft or scheduled posts and uploading featured images with a scoped API key. No immediate publish or delete endpoint.
- * Version:           26.12.15
+ * Version:           26.12.19
  * Author:            Royal Technologies
  * Author URI:        https://www.royaltechbd.com/
  * License:           GPL-2.0-or-later
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'RDP_VERSION', '26.12.15' );
+define( 'RDP_VERSION', '26.12.19' );
 define( 'RDP_FILE', __FILE__ );
 define( 'RDP_OPTION', 'rdp_settings' );
 define( 'RDP_LOG_OPTION', 'rdp_log' );
@@ -50,10 +50,12 @@ final class Royal_Draft_Publisher {
 		add_action( 'admin_post_rdp_generate_key', array( __CLASS__, 'handle_generate_key' ) );
 		add_action( 'admin_post_rdp_revoke_key', array( __CLASS__, 'handle_revoke_key' ) );
 		add_action( 'admin_post_rdp_clear_log', array( __CLASS__, 'handle_clear_log' ) );
+		add_action( 'admin_post_rdp_reset_rate_limit', array( __CLASS__, 'handle_reset_rate_limit' ) );
 		add_action( 'wp_ajax_rdp_save_settings', array( __CLASS__, 'ajax_save_settings' ) );
 		add_action( 'wp_ajax_rdp_generate_key', array( __CLASS__, 'ajax_generate_key' ) );
 		add_action( 'wp_ajax_rdp_revoke_key', array( __CLASS__, 'ajax_revoke_key' ) );
 		add_action( 'wp_ajax_rdp_clear_log', array( __CLASS__, 'ajax_clear_log' ) );
+		add_action( 'wp_ajax_rdp_reset_rate_limit', array( __CLASS__, 'ajax_reset_rate_limit' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), array( __CLASS__, 'settings_link' ) );
 	}
 
@@ -82,6 +84,7 @@ final class Royal_Draft_Publisher {
 			'key_created'            => '',
 			'author_id'              => 0,
 			'max_image_mb'           => 5,
+			'hourly_limit'           => 120,
 			'post_mode'              => 'draft',
 			'schedule_enabled'       => false,
 			'schedule_start_date'    => '',
@@ -93,6 +96,14 @@ final class Royal_Draft_Publisher {
 
 	private static function sanitize_post_mode( $mode ) {
 		return in_array( $mode, array( 'draft', 'future', 'both' ), true ) ? $mode : 'draft';
+	}
+
+	private static function sanitize_hourly_limit( $limit ) {
+		$limit = absint( $limit );
+		if ( $limit < 1 ) {
+			return 120;
+		}
+		return max( 10, min( 5000, $limit ) );
 	}
 
 	private static function allowed_post_statuses( $post_mode ) {
@@ -150,6 +161,8 @@ final class Royal_Draft_Publisher {
 			'saved'        => __( 'Settings saved.', 'royal-draft-publisher' ),
 			'revoked'      => __( 'Previous API key deleted. API access is now stopped.', 'royal-draft-publisher' ),
 			'cleared'      => __( 'Recent API activity log cleared.', 'royal-draft-publisher' ),
+			'limitreset'   => __( 'Hourly API request counter reset to 0.', 'royal-draft-publisher' ),
+			'nokey'        => __( 'Generate an API key first before resetting the hourly counter.', 'royal-draft-publisher' ),
 			'noauthor'     => __( 'Choose a valid author user first.', 'royal-draft-publisher' ),
 			'nopublishcap' => __( 'The selected author must have permission to publish/schedule posts for Schedule-Only or Both mode.', 'royal-draft-publisher' ),
 			'badschedule'  => __( 'Enter a valid first schedule date (YYYY-MM-DD) and time when schedule date automation is enabled.', 'royal-draft-publisher' ),
@@ -214,10 +227,12 @@ final class Royal_Draft_Publisher {
 					'saving'             => __( 'Saving...', 'royal-draft-publisher' ),
 					'generating'         => __( 'Generating...', 'royal-draft-publisher' ),
 					'revoking'           => __( 'Deleting...', 'royal-draft-publisher' ),
-					'clearingLog'        => __( 'Clearing...', 'royal-draft-publisher' ),
-					'saved'              => __( 'Settings saved.', 'royal-draft-publisher' ),
-					'revoked'            => __( 'Previous API key deleted. API access stopped.', 'royal-draft-publisher' ),
-					'logCleared'         => __( 'Activity log cleared.', 'royal-draft-publisher' ),
+					'clearingLog'          => __( 'Clearing...', 'royal-draft-publisher' ),
+					'resettingLimit'       => __( 'Resetting...', 'royal-draft-publisher' ),
+					'saved'                => __( 'Settings saved.', 'royal-draft-publisher' ),
+					'revoked'              => __( 'Previous API key deleted. API access stopped.', 'royal-draft-publisher' ),
+					'logCleared'           => __( 'Activity log cleared.', 'royal-draft-publisher' ),
+					'limitReset'           => __( 'Hourly API request counter reset to 0.', 'royal-draft-publisher' ),
 					'baseCopied'         => __( 'API base URL copied.', 'royal-draft-publisher' ),
 					'errorTitle'         => __( 'Could not complete action', 'royal-draft-publisher' ),
 					'requestFailed'      => __( 'Something went wrong. Please try again.', 'royal-draft-publisher' ),
@@ -245,6 +260,15 @@ final class Royal_Draft_Publisher {
 					'clearLogConfirmBtn'   => __( 'Yes, clear log', 'royal-draft-publisher' ),
 					'clearLogDoneTitle'    => __( 'Activity Log Cleared', 'royal-draft-publisher' ),
 					'clearLogDoneText'     => __( 'Recent API activity history has been cleared.', 'royal-draft-publisher' ),
+					'resetLimitConfirmTitle' => __( 'Reset Hourly Counter?', 'royal-draft-publisher' ),
+					'resetLimitConfirmText'  => __( 'This resets the active API key request count for the current UTC hour back to 0. Per-IP failed-login locks are not affected.', 'royal-draft-publisher' ),
+					'resetLimitProgressText' => __( 'Resetting current-hour API request counter...', 'royal-draft-publisher' ),
+					'resetLimitConfirmBtn'   => __( 'Yes, reset counter', 'royal-draft-publisher' ),
+					'resetLimitDoneTitle'    => __( 'Hourly Counter Reset', 'royal-draft-publisher' ),
+					'resetLimitDoneText'     => __( 'The current UTC hour request counter is now 0.', 'royal-draft-publisher' ),
+					'rateLimitChipFormat'    => __( '%d req / hour', 'royal-draft-publisher' ),
+					'rateUsageFormat'        => __( 'Used this hour: %1$d / %2$d (resets in %3$d min)', 'royal-draft-publisher' ),
+					'rateUsageReachedFormat' => __( 'Used this hour: %1$d / %2$d — Limit reached (resets in %3$d min)', 'royal-draft-publisher' ),
 					'ok'                   => __( 'OK', 'royal-draft-publisher' ),
 					'cancel'               => __( 'Cancel', 'royal-draft-publisher' ),
 					'modeDraft'            => __( 'Draft-Only', 'royal-draft-publisher' ),
@@ -275,7 +299,8 @@ final class Royal_Draft_Publisher {
 	}
 
 	private static function ui_state_payload( $settings, $extra = array() ) {
-		$post_mode = self::sanitize_post_mode( $settings['post_mode'] );
+		$post_mode  = self::sanitize_post_mode( $settings['post_mode'] );
+		$rate_limit = self::rate_limit_status( $settings );
 		return array_merge(
 			array(
 				'enabled'                => ! empty( $settings['enabled'] ),
@@ -284,6 +309,10 @@ final class Royal_Draft_Publisher {
 				'key_created'            => (string) $settings['key_created'],
 				'author_id'              => (int) $settings['author_id'],
 				'max_image_mb'           => (int) $settings['max_image_mb'],
+				'hourly_limit'           => (int) $rate_limit['limit'],
+				'rate_limit_used'        => (int) $rate_limit['used'],
+				'rate_limit_remaining'   => (int) $rate_limit['remaining'],
+				'reset_in_minutes'       => (int) $rate_limit['reset_in_minutes'],
 				'post_mode'              => $post_mode,
 				'mode_label'             => self::mode_label( $post_mode ),
 				'schedule_enabled'       => ! empty( $settings['schedule_enabled'] ),
@@ -331,9 +360,10 @@ final class Royal_Draft_Publisher {
 		$is_active        = ! empty( $settings['enabled'] ) && $has_key;
 		$api_base         = rest_url( RDP_NAMESPACE );
 		$post_mode        = self::sanitize_post_mode( $settings['post_mode'] );
+		$rate_limit       = self::rate_limit_status( $settings );
 		$schedule_enabled = ! empty( $settings['schedule_enabled'] );
 		$next_date        = '' !== (string) $settings['schedule_next_date'] ? (string) $settings['schedule_next_date'] : (string) $settings['schedule_start_date'];
-		$warn_notices     = array( 'noauthor', 'nopublishcap', 'badschedule' );
+		$warn_notices     = array( 'noauthor', 'nopublishcap', 'badschedule', 'nokey' );
 		?>
 		<div class="wrap rdp-wrap">
 			<div class="rdp-hero">
@@ -522,6 +552,45 @@ final class Royal_Draft_Publisher {
 								<p class="rdp-field-desc"><?php esc_html_e( 'Allowed formats: JPG, PNG and WebP only (1–20 MB).', 'royal-draft-publisher' ); ?></p>
 							</div>
 
+							<div class="rdp-field">
+								<label class="rdp-field-label" for="rdp-hourly-limit"><?php esc_html_e( 'Hourly request limit', 'royal-draft-publisher' ); ?></label>
+								<div class="rdp-input-group">
+									<input id="rdp-hourly-limit" type="number" name="hourly_limit" min="10" max="5000" step="1" value="<?php echo esc_attr( (int) $rate_limit['limit'] ); ?>" />
+									<span class="rdp-input-suffix"><?php esc_html_e( 'req / hour', 'royal-draft-publisher' ); ?></span>
+								</div>
+								<p class="rdp-field-desc"><?php esc_html_e( 'Valid requests allowed per UTC hour for the active API key (10–5000, default 120). Failed login attempts remain separately rate-limited per IP.', 'royal-draft-publisher' ); ?></p>
+								<div id="rdp-hourly-limit-warn" class="rdp-admin-warn" <?php echo ( (int) $rate_limit['limit'] > 600 ) ? '' : 'hidden'; ?>>
+									<span>&#9888;</span>
+									<span><?php esc_html_e( 'High hourly limits can increase server CPU and RAM load during bulk image uploads. Keep at 300–600 on shared hosting.', 'royal-draft-publisher' ); ?></span>
+								</div>
+								<div id="rdp-rate-usage-row" class="rdp-usage-bar <?php echo ( $rate_limit['used'] >= $rate_limit['limit'] ) ? 'rdp-usage-bar--reached' : ''; ?>" <?php echo $has_key ? '' : 'hidden'; ?>>
+									<span id="rdp-rate-usage-text">
+										<?php
+										if ( $rate_limit['used'] >= $rate_limit['limit'] ) {
+											printf(
+												/* translators: 1: used requests this hour, 2: hourly limit, 3: minutes until UTC hour reset. */
+												esc_html__( 'Used this hour: %1$d / %2$d — Limit reached (resets in %3$d min)', 'royal-draft-publisher' ),
+												(int) $rate_limit['used'],
+												(int) $rate_limit['limit'],
+												(int) $rate_limit['reset_in_minutes']
+											);
+										} else {
+											printf(
+												/* translators: 1: used requests this hour, 2: hourly limit, 3: minutes until UTC hour reset. */
+												esc_html__( 'Used this hour: %1$d / %2$d (resets in %3$d min)', 'royal-draft-publisher' ),
+												(int) $rate_limit['used'],
+												(int) $rate_limit['limit'],
+												(int) $rate_limit['reset_in_minutes']
+											);
+										}
+										?>
+									</span>
+									<button id="rdp-reset-limit-btn" type="submit" form="rdp-reset-limit-form" class="rdp-btn rdp-btn-secondary rdp-btn-sm">
+										<?php esc_html_e( 'Reset counter', 'royal-draft-publisher' ); ?>
+									</button>
+								</div>
+							</div>
+
 							<div class="rdp-actions">
 								<button id="rdp-save-btn" type="submit" class="rdp-btn rdp-btn-primary">
 									<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -530,6 +599,10 @@ final class Royal_Draft_Publisher {
 									<span><?php esc_html_e( 'Save settings', 'royal-draft-publisher' ); ?></span>
 								</button>
 							</div>
+						</form>
+						<form id="rdp-reset-limit-form" method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+							<input type="hidden" name="action" value="rdp_reset_rate_limit" />
+							<?php wp_nonce_field( 'rdp_reset_rate_limit' ); ?>
 						</form>
 					</div>
 				</section>
@@ -605,7 +678,15 @@ final class Royal_Draft_Publisher {
 							</div>
 							<div class="rdp-chip-row">
 								<span class="rdp-chip"><?php esc_html_e( 'HTTPS Required', 'royal-draft-publisher' ); ?></span>
-								<span class="rdp-chip"><?php esc_html_e( '120 req / hour', 'royal-draft-publisher' ); ?></span>
+								<span id="rdp-chip-rate-limit" class="rdp-chip">
+									<?php
+									printf(
+										/* translators: %d: hourly API request limit. */
+										esc_html__( '%d req / hour', 'royal-draft-publisher' ),
+										(int) $rate_limit['limit']
+									);
+									?>
+								</span>
 								<span class="rdp-chip"><?php esc_html_e( 'SHA-256 Key Hash', 'royal-draft-publisher' ); ?></span>
 								<span class="rdp-chip"><?php esc_html_e( 'No Immediate Publish / Delete', 'royal-draft-publisher' ); ?></span>
 								<span class="rdp-chip"><?php esc_html_e( 'GitHub Auto-Updates', 'royal-draft-publisher' ); ?></span>
@@ -708,9 +789,40 @@ final class Royal_Draft_Publisher {
 		exit;
 	}
 
+	private static function budget_transient_key( $key_hash ) {
+		$key_hash = (string) $key_hash;
+		if ( '' === $key_hash ) {
+			return '';
+		}
+		return 'rdp_budget_' . substr( $key_hash, 0, 16 ) . '_' . gmdate( 'YmdH' );
+	}
+
+	private static function seconds_until_next_utc_hour() {
+		$remaining = HOUR_IN_SECONDS - ( time() % HOUR_IN_SECONDS );
+		return $remaining > 0 ? $remaining : HOUR_IN_SECONDS;
+	}
+
+	private static function rate_limit_status( $settings ) {
+		$limit       = self::sanitize_hourly_limit( isset( $settings['hourly_limit'] ) ? $settings['hourly_limit'] : 120 );
+		$key_hash    = isset( $settings['key_hash'] ) ? (string) $settings['key_hash'] : '';
+		$budget_key  = self::budget_transient_key( $key_hash );
+		$used        = '' !== $budget_key ? (int) get_transient( $budget_key ) : 0;
+		$remaining   = max( 0, $limit - $used );
+		$retry_after = self::seconds_until_next_utc_hour();
+
+		return array(
+			'limit'               => $limit,
+			'used'                => $used,
+			'remaining'           => $remaining,
+			'retry_after_seconds' => $retry_after,
+			'reset_in_minutes'    => (int) ceil( $retry_after / MINUTE_IN_SECONDS ),
+		);
+	}
+
 	private static function clear_key_budget_transient( $key_hash ) {
-		if ( '' !== $key_hash ) {
-			delete_transient( 'rdp_budget_' . substr( (string) $key_hash, 0, 16 ) . '_' . gmdate( 'YmdH' ) );
+		$budget_key = self::budget_transient_key( $key_hash );
+		if ( '' !== $budget_key ) {
+			delete_transient( $budget_key );
 		}
 	}
 
@@ -719,6 +831,7 @@ final class Royal_Draft_Publisher {
 		$prev_start             = (string) $settings['schedule_start_date'];
 		$prev_next              = (string) $settings['schedule_next_date'];
 		$post_mode              = isset( $extra['post_mode'] ) ? self::sanitize_post_mode( $extra['post_mode'] ) : self::sanitize_post_mode( $settings['post_mode'] );
+		$hourly_limit           = isset( $extra['hourly_limit'] ) ? self::sanitize_hourly_limit( $extra['hourly_limit'] ) : self::sanitize_hourly_limit( $settings['hourly_limit'] );
 		$schedule_enabled       = isset( $extra['schedule_enabled'] ) ? (bool) $extra['schedule_enabled'] : false;
 		$schedule_start_date    = isset( $extra['schedule_start_date'] ) ? trim( (string) $extra['schedule_start_date'] ) : '';
 		$schedule_time          = isset( $extra['schedule_time'] ) ? trim( (string) $extra['schedule_time'] ) : '09:00';
@@ -762,6 +875,7 @@ final class Royal_Draft_Publisher {
 		$settings['enabled']                = (bool) $enabled;
 		$settings['author_id']              = $author_id;
 		$settings['max_image_mb']           = max( 1, min( 20, absint( $max_mb ) ) );
+		$settings['hourly_limit']           = $hourly_limit;
 		$settings['post_mode']              = $post_mode;
 		$settings['schedule_enabled']       = $schedule_enabled;
 		$settings['schedule_start_date']    = $schedule_start_date;
@@ -808,6 +922,16 @@ final class Royal_Draft_Publisher {
 		return $settings;
 	}
 
+	private static function perform_reset_rate_limit() {
+		$settings = self::settings();
+		if ( empty( $settings['key_hash'] ) ) {
+			return new WP_Error( 'rdp_nokey', __( 'Generate an API key first before resetting the hourly counter.', 'royal-draft-publisher' ) );
+		}
+		self::clear_key_budget_transient( (string) $settings['key_hash'] );
+		self::log( 'reset_rate_limit', 'success', 0, '' );
+		return $settings;
+	}
+
 	public static function handle_save_settings() {
 		self::require_admin_action( 'rdp_save_settings' );
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
@@ -816,6 +940,8 @@ final class Royal_Draft_Publisher {
 		$author_id = isset( $_POST['author_id'] ) ? absint( $_POST['author_id'] ) : 0;
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$max_mb = isset( $_POST['max_image_mb'] ) ? absint( $_POST['max_image_mb'] ) : 5;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$hourly_limit = isset( $_POST['hourly_limit'] ) ? absint( $_POST['hourly_limit'] ) : 120;
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$post_mode = isset( $_POST['post_mode'] ) ? sanitize_key( wp_unslash( $_POST['post_mode'] ) ) : 'draft';
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
@@ -834,6 +960,7 @@ final class Royal_Draft_Publisher {
 			$author_id,
 			$max_mb,
 			array(
+				'hourly_limit'           => $hourly_limit,
 				'post_mode'              => $post_mode,
 				'schedule_enabled'       => $schedule_enabled,
 				'schedule_start_date'    => $schedule_start_date,
@@ -872,6 +999,16 @@ final class Royal_Draft_Publisher {
 		self::redirect_notice( 'cleared' );
 	}
 
+	public static function handle_reset_rate_limit() {
+		self::require_admin_action( 'rdp_reset_rate_limit' );
+		$result = self::perform_reset_rate_limit();
+		if ( is_wp_error( $result ) ) {
+			$code = str_replace( 'rdp_', '', $result->get_error_code() );
+			self::redirect_notice( '' !== self::notice_text( $code ) ? $code : 'nokey' );
+		}
+		self::redirect_notice( 'limitreset' );
+	}
+
 	public static function ajax_save_settings() {
 		self::require_ajax_admin();
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
@@ -880,6 +1017,8 @@ final class Royal_Draft_Publisher {
 		$author_id = isset( $_POST['author_id'] ) ? absint( $_POST['author_id'] ) : 0;
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$max_mb = isset( $_POST['max_image_mb'] ) ? absint( $_POST['max_image_mb'] ) : 5;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$hourly_limit = isset( $_POST['hourly_limit'] ) ? absint( $_POST['hourly_limit'] ) : 120;
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$post_mode = isset( $_POST['post_mode'] ) ? sanitize_key( wp_unslash( $_POST['post_mode'] ) ) : 'draft';
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
@@ -898,6 +1037,7 @@ final class Royal_Draft_Publisher {
 			$author_id,
 			$max_mb,
 			array(
+				'hourly_limit'           => $hourly_limit,
 				'post_mode'              => $post_mode,
 				'schedule_enabled'       => $schedule_enabled,
 				'schedule_start_date'    => $schedule_start_date,
@@ -951,6 +1091,20 @@ final class Royal_Draft_Publisher {
 			array(
 				'message' => __( 'Activity log cleared.', 'royal-draft-publisher' ),
 				'log'     => array(),
+			)
+		);
+	}
+
+	public static function ajax_reset_rate_limit() {
+		self::require_ajax_admin();
+		$result = self::perform_reset_rate_limit();
+		if ( is_wp_error( $result ) ) {
+			wp_send_json_error( array( 'message' => $result->get_error_message() ), 422 );
+		}
+		wp_send_json_success(
+			self::ui_state_payload(
+				$result,
+				array( 'message' => __( 'Hourly API request counter reset to 0.', 'royal-draft-publisher' ) )
 			)
 		);
 	}
@@ -1014,6 +1168,7 @@ final class Royal_Draft_Publisher {
 			. '|' . (string) $settings['key_hash']
 			. '|' . (int) $settings['author_id']
 			. '|' . self::sanitize_post_mode( $settings['post_mode'] )
+			. '|' . self::sanitize_hourly_limit( $settings['hourly_limit'] )
 			. '|' . hash( 'sha256', $key );
 
 		if ( $req_id && isset( self::$auth_cache[ $req_id ] ) ) {
@@ -1069,11 +1224,21 @@ final class Royal_Draft_Publisher {
 			return new WP_Error( 'rdp_invalid_author', __( 'The configured post author does not have the required capabilities for the active mode.', 'royal-draft-publisher' ), array( 'status' => 403 ) );
 		}
 
-		// Overall request budget for this key: 120 requests per UTC hour bucket.
-		$budget_key = 'rdp_budget_' . substr( (string) $settings['key_hash'], 0, 16 ) . '_' . gmdate( 'YmdH' );
-		$used       = (int) get_transient( $budget_key );
-		if ( $used >= 120 ) {
-			return new WP_Error( 'rdp_rate_limited', __( 'Hourly API request limit reached.', 'royal-draft-publisher' ), array( 'status' => 429 ) );
+		// Overall request budget for this key per UTC hour bucket.
+		$hourly_limit = self::sanitize_hourly_limit( isset( $settings['hourly_limit'] ) ? $settings['hourly_limit'] : 120 );
+		$budget_key   = self::budget_transient_key( (string) $settings['key_hash'] );
+		$used         = (int) get_transient( $budget_key );
+		if ( $used >= $hourly_limit ) {
+			return new WP_Error(
+				'rdp_rate_limited',
+				__( 'Hourly API request limit reached.', 'royal-draft-publisher' ),
+				array(
+					'status'              => 429,
+					'rate_limit_per_hour' => $hourly_limit,
+					'rate_limit_used'     => $used,
+					'retry_after'         => self::seconds_until_next_utc_hour(),
+				)
+			);
 		}
 		set_transient( $budget_key, $used + 1, HOUR_IN_SECONDS + 60 );
 
@@ -1155,23 +1320,28 @@ final class Royal_Draft_Publisher {
 		$post_mode        = self::sanitize_post_mode( $settings['post_mode'] );
 		$allowed_statuses = self::allowed_post_statuses( $post_mode );
 		$candidate        = self::settings_schedule_candidate( $settings );
+		$rate_limit       = self::rate_limit_status( $settings );
 
 		return self::ok( array(
-			'plugin'           => 'royal-draft-publisher',
-			'version'          => RDP_VERSION,
-			'site_name'        => get_bloginfo( 'name' ),
-			'site_url'         => home_url( '/' ),
-			'author_id'        => $author ? $author->ID : 0,
-			'author_name'      => $author ? $author->display_name : '',
-			'draft_only'       => ( 'draft' === $post_mode ),
-			'post_mode'        => $post_mode,
-			'allowed_statuses' => $allowed_statuses,
-			'schedule_enabled' => ! empty( $settings['schedule_enabled'] ),
-			'schedule_next'    => $candidate ? $candidate['post_date'] : '',
-			'site_timezone'    => wp_timezone_string(),
-			'seo_plugin'       => self::seo_plugin(),
-			'max_image_mb'     => (int) $settings['max_image_mb'],
-			'key_prefix'       => $settings['key_prefix'],
+			'plugin'               => 'royal-draft-publisher',
+			'version'              => RDP_VERSION,
+			'site_name'            => get_bloginfo( 'name' ),
+			'site_url'             => home_url( '/' ),
+			'author_id'            => $author ? $author->ID : 0,
+			'author_name'          => $author ? $author->display_name : '',
+			'draft_only'           => ( 'draft' === $post_mode ),
+			'post_mode'            => $post_mode,
+			'allowed_statuses'     => $allowed_statuses,
+			'schedule_enabled'     => ! empty( $settings['schedule_enabled'] ),
+			'schedule_next'        => $candidate ? $candidate['post_date'] : '',
+			'site_timezone'        => wp_timezone_string(),
+			'seo_plugin'           => self::seo_plugin(),
+			'max_image_mb'         => (int) $settings['max_image_mb'],
+			'rate_limit_per_hour'  => (int) $rate_limit['limit'],
+			'rate_limit_used'      => (int) $rate_limit['used'],
+			'rate_limit_remaining' => (int) $rate_limit['remaining'],
+			'retry_after_seconds'  => (int) $rate_limit['retry_after_seconds'],
+			'key_prefix'           => $settings['key_prefix'],
 		) );
 	}
 

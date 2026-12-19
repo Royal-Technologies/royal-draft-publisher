@@ -370,6 +370,32 @@
 	cursor: pointer;
 }
 
+.rdp-usage-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 10px;
+	margin-top: 10px;
+	padding: 9px 12px;
+	border-radius: 9px;
+	background: var(--rdp-bg);
+	border: 1px solid var(--rdp-border);
+	color: #334155;
+	font-size: 12.5px;
+	font-weight: 600;
+}
+
+.rdp-usage-bar--reached {
+	background: var(--rdp-danger-bg);
+	border-color: #fecaca;
+	color: #991b1b;
+}
+
+.rdp-usage-bar .rdp-btn-sm {
+	flex-shrink: 0;
+}
+
 /* Switch */
 .rdp-switch {
 	position: relative;

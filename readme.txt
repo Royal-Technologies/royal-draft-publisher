@@ -4,7 +4,7 @@ Tags: rest api, draft, publishing, api key
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 26.12.15
+Stable tag: 26.12.19
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -21,7 +21,7 @@ Security by design:
 * Optional automatic schedule date rule: set a First schedule date & time and Days between posts (1–30); each new post receives the next slot unless an explicit `post_date` is sent in the API request.
 * The API key is shown once; only a SHA-256 hash is stored.
 * HTTPS is required. The key is sent in a header, never in the URL.
-* Failed attempts are rate limited; overall use is limited to 120 requests per hour.
+* Failed attempts are rate limited per IP; overall valid API usage is configurable per UTC hour (10–5000 requests/hour, default 120) with live usage display and one-click manual counter reset in Settings.
 * Posts are created as one fixed author user (a dedicated Editor is recommended; Schedule/Both modes verify `publish_posts` capability).
 * Categories must already exist; tags may be created.
 * Featured image filename must exactly match the post slug.
@@ -46,7 +46,7 @@ Base: `/wp-json/royal-draft/v1/`
 
 Send the key as `X-RDP-API-Key: <key>` or `Authorization: Bearer <key>`.
 
-* `GET /ping` — verify key, site, author, allowed post mode (`draft`, `future`, `both`), schedule rule status, SEO plugin and limits.
+* `GET /ping` — verify key, site, author, allowed post mode (`draft`, `future`, `both`), schedule rule status, SEO plugin, image limit, and hourly rate-limit quota (`rate_limit_per_hour`, `rate_limit_used`, `rate_limit_remaining`, `retry_after_seconds`).
 * `GET /categories` — list existing categories.
 * `GET /check-slug?slug=...` — check whether a slug is already used.
 * `POST /media` — multipart upload, field `file`; optional `alt_text`, `title`, `caption`, `purpose` (`featured` or `inline`), `client_request_id`.
@@ -75,6 +75,11 @@ The API only works over HTTPS. Make sure the site URL uses https:// and the cert
 An image with the exact same filename already exists. The plugin never renames uploads silently, so featured image filenames stay exactly equal to the post slug.
 
 == Changelog ==
+
+= 26.12.19 =
+* Feature: Made the hourly API request limit configurable in Settings (10–5000 requests per UTC hour, default 120) with a high-limit server-load notice above 600 req/hour and dynamic endpoint chip display.
+* Feature: Added live current-hour usage display (`Used this hour: X / Y`) and a Reset counter action (AJAX + SweetAlert2 confirmation and `admin-post` fallback) that resets only the active API key's hourly budget without affecting per-IP failed-login locks, recording `reset_rate_limit` in the activity log.
+* Improvement: Included `rate_limit_per_hour`, `rate_limit_used`, `rate_limit_remaining`, and `retry_after_seconds` in `GET /ping` responses, plus `rate_limit_per_hour`, `rate_limit_used`, and `retry_after` details in HTTP `429` rate-limit responses.
 
 = 26.12.15 =
 * Feature: Added configurable Allowed Post Mode in Settings (`Draft only`, `Schedule only`, or `Draft & Schedule`) with capability checks (`publish_posts` required for scheduling modes) and strict server-side status enforcement.

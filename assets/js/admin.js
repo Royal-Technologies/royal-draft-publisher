@@ -27,6 +27,13 @@
 	var scheduleResetWrap = document.getElementById('rdp-schedule-reset-wrap');
 	var scheduleResetInput = document.getElementById('rdp-schedule-reset');
 	var maxImageInput = document.getElementById('rdp-max-image');
+	var hourlyLimitInput = document.getElementById('rdp-hourly-limit');
+	var hourlyLimitWarn = document.getElementById('rdp-hourly-limit-warn');
+	var rateUsageRow = document.getElementById('rdp-rate-usage-row');
+	var rateUsageText = document.getElementById('rdp-rate-usage-text');
+	var resetLimitBtn = document.getElementById('rdp-reset-limit-btn');
+	var resetLimitForm = document.getElementById('rdp-reset-limit-form');
+	var rateLimitChip = document.getElementById('rdp-chip-rate-limit');
 	var saveBtn = document.getElementById('rdp-save-btn');
 	var generateBtn = document.getElementById('rdp-generate-btn');
 	var revokeBtn = document.getElementById('rdp-revoke-btn');
@@ -193,6 +200,55 @@
 		}
 	}
 
+	function syncHourlyLimitWarning() {
+		if (!hourlyLimitWarn || !hourlyLimitInput) {
+			return;
+		}
+		var val = parseInt(hourlyLimitInput.value, 10);
+		hourlyLimitWarn.hidden = !(!isNaN(val) && val > 600);
+	}
+
+	function formatRateChip(limit) {
+		var tpl = i18n.rateLimitChipFormat || '%d req / hour';
+		return tpl.replace('%d', String(limit));
+	}
+
+	function formatRateUsage(used, limit, minutes, reached) {
+		var tpl = reached
+			? (i18n.rateUsageReachedFormat || 'Used this hour: %1$d / %2$d — Limit reached (resets in %3$d min)')
+			: (i18n.rateUsageFormat || 'Used this hour: %1$d / %2$d (resets in %3$d min)');
+		return tpl
+			.replace('%1$d', String(used))
+			.replace('%2$d', String(limit))
+			.replace('%3$d', String(minutes));
+	}
+
+	function updateRateLimitUi(data) {
+		if (!data) {
+			return;
+		}
+		if (hourlyLimitInput && typeof data.hourly_limit === 'number') {
+			hourlyLimitInput.value = String(data.hourly_limit);
+		}
+		syncHourlyLimitWarning();
+
+		if (rateLimitChip && typeof data.hourly_limit === 'number') {
+			rateLimitChip.textContent = formatRateChip(data.hourly_limit);
+		}
+
+		if (rateUsageRow) {
+			rateUsageRow.hidden = !state.hasKey;
+			if (typeof data.hourly_limit === 'number' && typeof data.rate_limit_used === 'number') {
+				var reached = data.rate_limit_used >= data.hourly_limit;
+				rateUsageRow.classList.toggle('rdp-usage-bar--reached', reached);
+				if (rateUsageText) {
+					var mins = typeof data.reset_in_minutes === 'number' ? data.reset_in_minutes : 60;
+					rateUsageText.textContent = formatRateUsage(data.rate_limit_used, data.hourly_limit, mins, reached);
+				}
+			}
+		}
+	}
+
 	function modeLabelFor(mode) {
 		if (mode === 'future') {
 			return i18n.modeFuture || 'Schedule-Only';
@@ -252,6 +308,7 @@
 		}
 
 		state.hasKey = Boolean(data.has_key);
+		updateRateLimitUi(data);
 		if (generateBtn) {
 			var label = generateBtn.querySelector('.rdp-btn-label');
 			if (label) {
@@ -483,6 +540,12 @@
 	}
 	syncScheduleFields();
 
+	if (hourlyLimitInput) {
+		hourlyLimitInput.addEventListener('input', syncHourlyLimitWarning);
+		hourlyLimitInput.addEventListener('change', syncHourlyLimitWarning);
+		syncHourlyLimitWarning();
+	}
+
 	if (form) {
 		form.addEventListener('submit', function (e) {
 			e.preventDefault();
@@ -493,6 +556,7 @@
 				enabled: enabledInput && enabledInput.checked ? '1' : '0',
 				author_id: authorSelect ? authorSelect.value : '0',
 				max_image_mb: maxImageInput ? maxImageInput.value : '5',
+				hourly_limit: hourlyLimitInput ? hourlyLimitInput.value : '120',
 				post_mode: postModeSelect ? postModeSelect.value : 'draft',
 				schedule_enabled: scheduleEnabledInput && scheduleEnabledInput.checked ? '1' : '0',
 				schedule_start_date: scheduleStartInput ? scheduleStartInput.value : '',
@@ -707,6 +771,47 @@
 					showDonePopup(
 						i18n.clearLogDoneTitle || 'Activity Log Cleared',
 						data.message || i18n.clearLogDoneText || 'Recent API activity history has been cleared.'
+					);
+				}
+			});
+		});
+	}
+
+	function requestResetRateLimit() {
+		return postAjax('rdp_reset_rate_limit', {}).then(function (data) {
+			updateHeroAndKeyUi(data);
+			return data;
+		});
+	}
+
+	function runResetLimitFallback() {
+		var orig = resetLimitBtn ? resetLimitBtn.innerHTML : '';
+		setBtnLoading(resetLimitBtn, true, i18n.resettingLimit || 'Resetting...');
+
+		requestResetRateLimit().then(function (data) {
+			showToast('success', data.message || i18n.limitReset || 'Hourly API request counter reset to 0.');
+		}).catch(function (err) {
+			showError(err.message);
+		}).finally(function () {
+			setBtnLoading(resetLimitBtn, false, '', orig);
+		});
+	}
+
+	if (resetLimitForm) {
+		resetLimitForm.addEventListener('submit', function (e) {
+			e.preventDefault();
+			confirmWithProgress({
+				title: i18n.resetLimitConfirmTitle || 'Reset Hourly Counter?',
+				text: i18n.resetLimitConfirmText || 'This resets the active API key request count for the current UTC hour back to 0. Per-IP failed-login locks are not affected.',
+				progressText: i18n.resetLimitProgressText || 'Resetting current-hour API request counter...',
+				confirmText: i18n.resetLimitConfirmBtn || 'Yes, reset counter',
+				confirmColor: '#4f46e5',
+				run: requestResetRateLimit,
+				fallbackRun: runResetLimitFallback,
+				onSuccess: function (data) {
+					showDonePopup(
+						i18n.resetLimitDoneTitle || 'Hourly Counter Reset',
+						data.message || i18n.resetLimitDoneText || 'The current UTC hour request counter is now 0.'
 					);
 				}
 			});
