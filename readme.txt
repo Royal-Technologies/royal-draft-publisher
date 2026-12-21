@@ -4,7 +4,7 @@ Tags: rest api, draft, publishing, api key
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 26.12.19.1
+Stable tag: 26.12.21.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -16,6 +16,7 @@ Royal Draft Publisher lets an authorized external tool create and update **draft
 
 Security by design:
 
+* Configurable post types: select one or multiple post types (`post`, `page`, and any registered public/UI custom post type) via checkboxes in Settings, plus choose a Default post type. Only enabled post types can be created, checked, read, or updated via the API key, and author capabilities plus custom taxonomies adapt dynamically.
 * Configurable post mode: allow **Draft only** (default), **Schedule only** (`future` status), or **Draft & Schedule (Both)** from Settings.
 * Never publishes immediately and never deletes: `publish`, `private`, `pending`, and `trash` statuses are always rejected, and scheduled (`future`) posts strictly require a `post_date` at least 2 minutes in the future so WordPress can never auto-publish them on creation.
 * Optional automatic schedule date rule: set a First schedule date & time and Days between posts (1–30); each new post receives the next slot unless an explicit `post_date` is sent in the API request.
@@ -47,13 +48,13 @@ Base: `/wp-json/royal-draft/v1/`
 
 Send the key as `X-RDP-API-Key: <key>` or `Authorization: Bearer <key>`.
 
-* `GET /ping` — verify key, site, author, allowed post mode (`draft`, `future`, `both`), allowed custom taxonomies (`allowed_taxonomies`), schedule rule status, SEO plugin, image limit, and hourly rate-limit quota (`rate_limit_per_hour`, `rate_limit_used`, `rate_limit_remaining`, `retry_after_seconds`).
+* `GET /ping` — verify key, site, author, enabled post types (`allowed_post_types`, `post_types`, default `post_type`, `post_type_label`, `post_type_available`, `supports_categories`, `supports_tags`), allowed post mode (`draft`, `future`, `both`), allowed custom taxonomies (`allowed_taxonomies`), schedule rule status, SEO plugin, image limit, and hourly rate-limit quota (`rate_limit_per_hour`, `rate_limit_used`, `rate_limit_remaining`, `retry_after_seconds`).
 * `GET /categories` — list existing categories.
-* `GET /check-slug?slug=...` — check whether a slug is already used.
+* `GET /check-slug?slug=...&post_type=...` — check whether a slug is already used within an enabled post type (or across all enabled post types when `post_type` is omitted).
 * `POST /media` — multipart upload, field `file`; optional `alt_text`, `title`, `caption`, `purpose` (`featured` or `inline`), `client_request_id`.
-* `POST /posts` — JSON: `title`, `content`, `slug`, `category_slugs`, `client_request_id` required; optional `status` (`draft` or `future` when permitted by Settings), `post_date` (`Y-m-d H:i:s` in site timezone), `excerpt`, `tags`, `taxonomies` (object mapping enabled taxonomy slug to array of existing term slugs) or `<taxonomy>_slugs` shortcuts (e.g. `language_slugs`), `featured_media_id`, `seo_title`, `meta_description`, `focus_keyword`.
-* `GET /posts/{id}` — draft/post summary for verification.
-* `POST /posts/{id}` — update a post in an allowed status (`draft` and/or `future` per Settings), including optional `taxonomies` or `<taxonomy>_slugs` for enabled custom taxonomies (pass `[]` to clear terms for that taxonomy). Published posts can never be changed.
+* `POST /posts` — JSON: `title`, `content`, `slug`, `client_request_id` required (`category_slugs` required when the target post type supports built-in `category`); optional `post_type` (must be enabled in Settings; defaults to the configured Default post type), `status` (`draft` or `future` when permitted by Settings), `post_date` (`Y-m-d H:i:s` in site timezone), `excerpt`, `tags` (when supported), `taxonomies` (object mapping enabled taxonomy slug to array of existing term slugs) or `<taxonomy>_slugs` shortcuts (e.g. `language_slugs`), `featured_media_id`, `seo_title`, `meta_description`, `focus_keyword`.
+* `GET /posts/{id}` — draft/post summary for verification (scoped to enabled post types).
+* `POST /posts/{id}` — update an item of an enabled post type in an allowed status (`draft` and/or `future` per Settings), including optional `taxonomies` or `<taxonomy>_slugs` for enabled custom taxonomies (pass `[]` to clear terms for that taxonomy). Changing an item's `post_type` or updating published posts is rejected.
 
 `client_request_id` makes retries safe: repeating a create request with the same ID returns the original draft instead of creating a duplicate.
 
@@ -76,6 +77,16 @@ The API only works over HTTPS. Make sure the site URL uses https:// and the cert
 An image with the exact same filename already exists. The plugin never renames uploads silently, so featured image filenames stay exactly equal to the post slug.
 
 == Changelog ==
+
+= 26.12.21.1 =
+* Feature: Upgraded Post type selection to multi-select **Allowed post types** checkboxes (highlighting Custom Post Types with a `Custom` badge) alongside a **Default post type** selector in Settings > Royal Draft Publisher.
+* Feature: Added optional `post_type` parameter on `POST /posts` and `GET /check-slug` (must be enabled in Settings; defaults to Default post type). `GET /posts/{id}` and `POST /posts/{id}` allow access to all enabled post types while blocking disabled types and rejecting `post_type` mismatches on update.
+* Improvement: Author capability warnings/validation and Allowed custom taxonomies dynamically merge across all selected post types (showing applicable post type slugs per taxonomy when multiple types are enabled). `GET /ping` now returns `allowed_post_types` and `post_types` metadata.
+
+= 26.12.21 =
+* Feature: Added a Post type selector in Settings > Royal Draft Publisher supporting `post`, `page`, and registered public/UI custom post types (internal/system types excluded). All REST API endpoints (`check-slug`, `POST /posts`, `GET /posts/{id}`, `POST /posts/{id}`) are strictly scoped to the configured post type.
+* Improvement: Author capability validation (`edit_posts`/`publish_posts` equivalents for each post type) and Allowed custom taxonomies dynamically update when switching post types in Settings. Built-in `category_slugs` and `tags` become optional when the selected post type does not support them, and explicit non-empty values return HTTP `422`.
+* Improvement: Exposed `post_type`, `post_type_label`, `post_type_available`, `supports_categories`, and `supports_tags` in `GET /ping`, added `post_type` to post summaries and slug checks, and added a Post Type KPI in the Settings hero banner.
 
 = 26.12.19.1 =
 * Feature: Added Allowed custom taxonomies checkboxes in Settings > Royal Draft Publisher so site admins can opt in to which custom post taxonomies (e.g. `language` or other custom taxonomies registered for `post`) may be changed via the REST API. Built-in `category`, `post_tag`, `post_format`, and internal `post_translations` remain excluded.

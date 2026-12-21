@@ -4,7 +4,7 @@
  * Plugin URI:        https://github.com/Royal-Technologies/royal-draft-publisher
  * Update URI:        https://github.com/Royal-Technologies/royal-draft-publisher
  * Description:       Private REST API for creating WordPress draft or scheduled posts and uploading featured images with a scoped API key. No immediate publish or delete endpoint.
- * Version:           26.12.19.1
+ * Version:           26.12.21.1
  * Author:            Royal Technologies
  * Author URI:        https://www.royaltechbd.com/
  * License:           GPL-2.0-or-later
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'RDP_VERSION', '26.12.19.1' );
+define( 'RDP_VERSION', '26.12.21.1' );
 define( 'RDP_FILE', __FILE__ );
 define( 'RDP_OPTION', 'rdp_settings' );
 define( 'RDP_LOG_OPTION', 'rdp_log' );
@@ -85,6 +85,8 @@ final class Royal_Draft_Publisher {
 			'author_id'              => 0,
 			'max_image_mb'           => 5,
 			'hourly_limit'           => 120,
+			'post_type'              => 'post',
+			'allowed_post_types'     => null,
 			'post_mode'              => 'draft',
 			'schedule_enabled'       => false,
 			'schedule_start_date'    => '',
@@ -97,6 +99,290 @@ final class Royal_Draft_Publisher {
 
 	private static function sanitize_post_mode( $mode ) {
 		return in_array( $mode, array( 'draft', 'future', 'both' ), true ) ? $mode : 'draft';
+	}
+
+	private static function excluded_post_types() {
+		return array(
+			'attachment',
+			'revision',
+			'nav_menu_item',
+			'custom_css',
+			'customize_changeset',
+			'oembed_cache',
+			'user_request',
+			'wp_block',
+			'wp_template',
+			'wp_template_part',
+			'wp_global_styles',
+			'wp_navigation',
+			'wp_font_family',
+			'wp_font_face',
+			'acf-field-group',
+			'acf-field',
+			'acf-post-type',
+			'acf-taxonomy',
+			'acf-ui-options-page',
+			'elementor_library',
+		);
+	}
+
+	private static function sanitize_post_type( $post_type ) {
+		$slug = is_scalar( $post_type ) ? sanitize_key( (string) $post_type ) : '';
+		return '' !== $slug ? $slug : 'post';
+	}
+
+	private static function configured_post_type( $settings ) {
+		return self::sanitize_post_type( isset( $settings['post_type'] ) ? $settings['post_type'] : 'post' );
+	}
+
+	private static function saved_allowed_post_types( $raw ) {
+		if ( ! is_array( $raw ) ) {
+			return array();
+		}
+		$excluded = self::excluded_post_types();
+		$out      = array();
+		foreach ( $raw as $slug ) {
+			if ( ! is_scalar( $slug ) ) {
+				continue;
+			}
+			$slug = sanitize_key( (string) $slug );
+			if ( '' !== $slug && ! in_array( $slug, $excluded, true ) ) {
+				$out[] = $slug;
+			}
+		}
+		return array_values( array_unique( $out ) );
+	}
+
+	private static function raw_allowed_post_types_from_settings( $settings ) {
+		if ( isset( $settings['allowed_post_types'] ) && is_array( $settings['allowed_post_types'] ) ) {
+			$saved = self::saved_allowed_post_types( $settings['allowed_post_types'] );
+			if ( ! empty( $saved ) ) {
+				return $saved;
+			}
+		}
+		return array( self::configured_post_type( $settings ) );
+	}
+
+	private static function active_allowed_post_types( $settings ) {
+		$available = array_keys( self::available_post_types() );
+		$saved     = self::raw_allowed_post_types_from_settings( $settings );
+		return array_values( array_intersect( $saved, $available ) );
+	}
+
+	private static function unavailable_saved_post_types( $settings ) {
+		$available = array_keys( self::available_post_types() );
+		$saved     = self::raw_allowed_post_types_from_settings( $settings );
+		return array_values( array_diff( $saved, $available ) );
+	}
+
+	private static function default_post_type( $settings ) {
+		$allowed = self::active_allowed_post_types( $settings );
+		$saved   = self::configured_post_type( $settings );
+		if ( in_array( $saved, $allowed, true ) ) {
+			return $saved;
+		}
+		return ! empty( $allowed ) ? $allowed[0] : $saved;
+	}
+
+	private static function post_types_kpi_label( $allowed_post_types, $default_post_type ) {
+		$count = count( $allowed_post_types );
+		if ( 0 === $count ) {
+			return self::post_type_label( $default_post_type );
+		}
+		if ( 1 === $count ) {
+			return self::post_type_label( $allowed_post_types[0] );
+		}
+		return sprintf(
+			/* translators: 1: default post type label, 2: number of additional allowed post types. */
+			__( '%1$s +%2$d', 'royal-draft-publisher' ),
+			self::post_type_label( $default_post_type ),
+			$count - 1
+		);
+	}
+
+	private static function is_custom_post_type( $pto ) {
+		return is_object( $pto ) && empty( $pto->_builtin );
+	}
+
+	private static function missing_author_caps_for_types( $user_id, $post_types, $require_publish = false ) {
+		$missing_edit    = array();
+		$missing_publish = array();
+		foreach ( $post_types as $pt_slug ) {
+			if ( ! self::valid_author( $user_id, false, $pt_slug ) ) {
+				$missing_edit[] = $pt_slug;
+			} elseif ( $require_publish && ! self::valid_author( $user_id, true, $pt_slug ) ) {
+				$missing_publish[] = $pt_slug;
+			}
+		}
+		return array(
+			'edit'    => $missing_edit,
+			'publish' => $missing_publish,
+		);
+	}
+
+	private static function resolve_request_post_type( $request, $settings ) {
+		$allowed = self::active_allowed_post_types( $settings );
+		if ( empty( $allowed ) ) {
+			return self::post_type_unavailable_error( self::configured_post_type( $settings ) );
+		}
+		$raw = $request->get_param( 'post_type' );
+		if ( null === $raw ) {
+			return self::default_post_type( $settings );
+		}
+		if ( ! is_string( $raw ) ) {
+			return self::error(
+				'rdp_post_type_not_allowed',
+				__( 'post_type must be a valid enabled post type slug string.', 'royal-draft-publisher' ),
+				422,
+				array( 'allowed_post_types' => $allowed )
+			);
+		}
+		$slug = sanitize_key( $raw );
+		if ( '' === $slug || $slug !== $raw || ! in_array( $slug, $allowed, true ) ) {
+			return self::error(
+				'rdp_post_type_not_allowed',
+				sprintf(
+					/* translators: %s: post type slug. */
+					__( 'Post type "%s" is not enabled in plugin settings.', 'royal-draft-publisher' ),
+					$raw
+				),
+				422,
+				array(
+					'post_type'          => $raw,
+					'allowed_post_types' => $allowed,
+				)
+			);
+		}
+		return $slug;
+	}
+
+	private static function ping_post_types_payload( $allowed_post_types ) {
+		$out = array();
+		foreach ( $allowed_post_types as $pt_slug ) {
+			$tax_slugs = array_keys( self::available_custom_taxonomies( $pt_slug ) );
+			$out[]     = array(
+				'slug'                => $pt_slug,
+				'label'               => self::post_type_label( $pt_slug ),
+				'supports_categories' => self::post_type_supports_taxonomy( $pt_slug, 'category' ),
+				'supports_tags'       => self::post_type_supports_taxonomy( $pt_slug, 'post_tag' ),
+				'custom_taxonomies'   => $tax_slugs,
+			);
+		}
+		return $out;
+	}
+
+	private static function available_post_types() {
+		$all      = get_post_types( array(), 'objects' );
+		$excluded = self::excluded_post_types();
+		$out      = array();
+		if ( is_array( $all ) ) {
+			foreach ( $all as $slug => $pto ) {
+				if ( ! is_object( $pto ) ) {
+					continue;
+				}
+				$slug = sanitize_key( (string) $slug );
+				if ( '' === $slug || in_array( $slug, $excluded, true ) ) {
+					continue;
+				}
+				if ( empty( $pto->show_ui ) && empty( $pto->public ) && 'post' !== $slug ) {
+					continue;
+				}
+				$out[ $slug ] = $pto;
+			}
+		}
+		$ordered = array();
+		foreach ( array( 'post', 'page' ) as $core_type ) {
+			if ( isset( $out[ $core_type ] ) ) {
+				$ordered[ $core_type ] = $out[ $core_type ];
+				unset( $out[ $core_type ] );
+			}
+		}
+		ksort( $out );
+		return array_merge( $ordered, $out );
+	}
+
+	private static function is_post_type_available( $post_type ) {
+		$post_type = self::sanitize_post_type( $post_type );
+		return array_key_exists( $post_type, self::available_post_types() );
+	}
+
+	private static function post_type_label( $post_type ) {
+		$post_type = self::sanitize_post_type( $post_type );
+		$types     = self::available_post_types();
+		if ( isset( $types[ $post_type ] ) ) {
+			$pto = $types[ $post_type ];
+			if ( isset( $pto->labels->singular_name ) && is_string( $pto->labels->singular_name ) && '' !== $pto->labels->singular_name ) {
+				return $pto->labels->singular_name;
+			}
+			if ( isset( $pto->labels->name ) && is_string( $pto->labels->name ) && '' !== $pto->labels->name ) {
+				return $pto->labels->name;
+			}
+		}
+		return $post_type;
+	}
+
+	private static function post_type_caps( $post_type ) {
+		$post_type = self::sanitize_post_type( $post_type );
+		$pto       = post_type_exists( $post_type ) ? get_post_type_object( $post_type ) : null;
+		$edit      = ( $pto && isset( $pto->cap->edit_posts ) && is_string( $pto->cap->edit_posts ) && '' !== $pto->cap->edit_posts )
+			? $pto->cap->edit_posts
+			: 'edit_posts';
+		$publish   = ( $pto && isset( $pto->cap->publish_posts ) && is_string( $pto->cap->publish_posts ) && '' !== $pto->cap->publish_posts )
+			? $pto->cap->publish_posts
+			: 'publish_posts';
+		return array(
+			'edit'    => $edit,
+			'publish' => $publish,
+		);
+	}
+
+	private static function post_type_supports_taxonomy( $post_type, $taxonomy ) {
+		$post_type = self::sanitize_post_type( $post_type );
+		return taxonomy_exists( $taxonomy ) && is_object_in_taxonomy( $post_type, $taxonomy );
+	}
+
+	private static function post_type_unavailable_error( $post_type ) {
+		return self::error(
+			'rdp_post_type_unavailable',
+			sprintf(
+				/* translators: %s: post type slug. */
+				__( 'The configured post type "%s" is not currently registered or available on this site.', 'royal-draft-publisher' ),
+				$post_type
+			),
+			422,
+			array( 'post_type' => $post_type )
+		);
+	}
+
+	private static function post_type_taxonomies_data( $post_type ) {
+		$items = array();
+		foreach ( self::available_custom_taxonomies( $post_type ) as $tax_slug => $tax_obj ) {
+			$tax_label = ( isset( $tax_obj->labels->name ) && is_string( $tax_obj->labels->name ) && '' !== $tax_obj->labels->name )
+				? $tax_obj->labels->name
+				: $tax_slug;
+			$term_count = wp_count_terms( array( 'taxonomy' => $tax_slug, 'hide_empty' => false ) );
+			$term_count = is_wp_error( $term_count ) ? 0 : (int) $term_count;
+			$items[]    = array(
+				'slug'       => $tax_slug,
+				'label'      => $tax_label,
+				'term_count' => $term_count,
+			);
+		}
+		return $items;
+	}
+
+	private static function post_types_ui_map() {
+		$map = array();
+		foreach ( self::available_post_types() as $slug => $pto ) {
+			$map[ $slug ] = array(
+				'label'               => self::post_type_label( $slug ),
+				'is_custom'           => self::is_custom_post_type( $pto ),
+				'supports_categories' => self::post_type_supports_taxonomy( $slug, 'category' ),
+				'supports_tags'       => self::post_type_supports_taxonomy( $slug, 'post_tag' ),
+				'taxonomies'          => self::post_type_taxonomies_data( $slug ),
+			);
+		}
+		return $map;
 	}
 
 	private static function sanitize_hourly_limit( $limit ) {
@@ -164,8 +450,9 @@ final class Royal_Draft_Publisher {
 			'cleared'      => __( 'Recent API activity log cleared.', 'royal-draft-publisher' ),
 			'limitreset'   => __( 'Hourly API request counter reset to 0.', 'royal-draft-publisher' ),
 			'nokey'        => __( 'Generate an API key first before resetting the hourly counter.', 'royal-draft-publisher' ),
-			'noauthor'     => __( 'Choose a valid author user first.', 'royal-draft-publisher' ),
-			'nopublishcap' => __( 'The selected author must have permission to publish/schedule posts for Schedule-Only or Both mode.', 'royal-draft-publisher' ),
+			'badposttype'  => __( 'Select at least one valid post type registered on this site.', 'royal-draft-publisher' ),
+			'noauthor'     => __( 'Choose a valid author user with permission to edit all selected post types.', 'royal-draft-publisher' ),
+			'nopublishcap' => __( 'The selected author must have permission to publish/schedule all selected post types for Schedule-Only or Both mode.', 'royal-draft-publisher' ),
 			'badschedule'  => __( 'Enter a valid first schedule date (YYYY-MM-DD) and time when schedule date automation is enabled.', 'royal-draft-publisher' ),
 		);
 		return isset( $notices[ $code ] ) ? $notices[ $code ] : '';
@@ -212,10 +499,11 @@ final class Royal_Draft_Publisher {
 			'rdp-admin',
 			'rdpAdmin',
 			array(
-				'ajaxUrl' => admin_url( 'admin-ajax.php' ),
-				'nonce'   => wp_create_nonce( 'rdp_admin_nonce' ),
-				'hasKey'  => ! empty( $settings['key_hash'] ),
-				'i18n'    => array(
+				'ajaxUrl'   => admin_url( 'admin-ajax.php' ),
+				'nonce'     => wp_create_nonce( 'rdp_admin_nonce' ),
+				'hasKey'    => ! empty( $settings['key_hash'] ),
+				'postTypes' => self::post_types_ui_map(),
+				'i18n'      => array(
 					'statusActive'       => __( 'API Active', 'royal-draft-publisher' ),
 					'statusInactive'     => __( 'API Inactive', 'royal-draft-publisher' ),
 					'generateKeyLabel'   => __( 'Generate API key', 'royal-draft-publisher' ),
@@ -278,6 +566,18 @@ final class Royal_Draft_Publisher {
 					'nextSlotPrefix'       => __( 'Next post will get:', 'royal-draft-publisher' ),
 					'noScheduleDate'       => __( 'Set a first schedule date to preview the next slot.', 'royal-draft-publisher' ),
 					'pastScheduleWarn'     => __( 'The selected date and time is in the past. Scheduled posts require a date at least 2 minutes in the future.', 'royal-draft-publisher' ),
+					'noCustomTaxonomies'   => __( 'No additional taxonomies are registered for the selected post type(s) on this site.', 'royal-draft-publisher' ),
+					'termSingular'         => __( '%d term', 'royal-draft-publisher' ),
+					'termPlural'           => __( '%d terms', 'royal-draft-publisher' ),
+					'needOnePostType'      => __( 'Select at least one post type before saving.', 'royal-draft-publisher' ),
+					'authorEditWarnFormat' => __( 'This user lacks permission to edit/create items for: %s.', 'royal-draft-publisher' ),
+					'authorPubWarnFormat'  => __( 'This user lacks permission to publish/schedule items in Schedule-Only or Draft & Schedule mode for: %s.', 'royal-draft-publisher' ),
+					'kpiMultiFormat'       => __( '%1$s +%2$d', 'royal-draft-publisher' ),
+					'taxDescDefault'       => __( 'Checked taxonomies can be set or replaced via the API using existing term slugs only (via "<taxonomy>_slugs" or "taxonomies"). New terms are never auto-created. Categories and tags remain separately managed.', 'royal-draft-publisher' ),
+					'taxDescNoCatTags'     => __( 'Checked taxonomies can be set or replaced via the API using existing term slugs only (via "<taxonomy>_slugs" or "taxonomies"). New terms are never auto-created. Built-in categories and tags are not registered for the selected post type(s), so they are optional.', 'royal-draft-publisher' ),
+					'taxDescNoCat'         => __( 'Checked taxonomies can be set or replaced via the API using existing term slugs only (via "<taxonomy>_slugs" or "taxonomies"). New terms are never auto-created. Built-in categories are not registered for the selected post type(s), so category_slugs is optional.', 'royal-draft-publisher' ),
+					'taxDescNoTags'        => __( 'Checked taxonomies can be set or replaced via the API using existing term slugs only (via "<taxonomy>_slugs" or "taxonomies"). New terms are never auto-created. Built-in tags are not registered for the selected post type(s), so tags is optional.', 'royal-draft-publisher' ),
+					'taxDescMixed'         => __( 'Checked taxonomies can be set or replaced via the API using existing term slugs only (via "<taxonomy>_slugs" or "taxonomies"). New terms are never auto-created. Built-in categories and tags are required/allowed per post type support.', 'royal-draft-publisher' ),
 				),
 			)
 		);
@@ -300,8 +600,11 @@ final class Royal_Draft_Publisher {
 	}
 
 	private static function ui_state_payload( $settings, $extra = array() ) {
-		$post_mode  = self::sanitize_post_mode( $settings['post_mode'] );
-		$rate_limit = self::rate_limit_status( $settings );
+		$allowed_post_types = self::active_allowed_post_types( $settings );
+		$default_post_type  = self::default_post_type( $settings );
+		$unavailable_types  = self::unavailable_saved_post_types( $settings );
+		$post_mode          = self::sanitize_post_mode( $settings['post_mode'] );
+		$rate_limit         = self::rate_limit_status( $settings );
 		return array_merge(
 			array(
 				'enabled'                => ! empty( $settings['enabled'] ),
@@ -314,6 +617,14 @@ final class Royal_Draft_Publisher {
 				'rate_limit_used'        => (int) $rate_limit['used'],
 				'rate_limit_remaining'   => (int) $rate_limit['remaining'],
 				'reset_in_minutes'       => (int) $rate_limit['reset_in_minutes'],
+				'post_type'              => $default_post_type,
+				'post_type_label'        => self::post_type_label( $default_post_type ),
+				'post_types_kpi_label'   => self::post_types_kpi_label( $allowed_post_types, $default_post_type ),
+				'allowed_post_types'     => $allowed_post_types,
+				'unavailable_post_types' => $unavailable_types,
+				'post_type_available'    => ! empty( $allowed_post_types ) && empty( $unavailable_types ),
+				'supports_categories'    => self::post_type_supports_taxonomy( $default_post_type, 'category' ),
+				'supports_tags'          => self::post_type_supports_taxonomy( $default_post_type, 'post_tag' ),
 				'post_mode'              => $post_mode,
 				'mode_label'             => self::mode_label( $post_mode ),
 				'schedule_enabled'       => ! empty( $settings['schedule_enabled'] ),
@@ -321,7 +632,7 @@ final class Royal_Draft_Publisher {
 				'schedule_time'          => (string) $settings['schedule_time'],
 				'schedule_interval_days' => (int) $settings['schedule_interval_days'],
 				'schedule_next_date'     => (string) $settings['schedule_next_date'],
-				'allowed_taxonomies'     => self::active_allowed_taxonomies( $settings ),
+				'allowed_taxonomies'     => self::active_allowed_taxonomies( $settings, $allowed_post_types ),
 				'api_base'               => rest_url( RDP_NAMESPACE ),
 				'log'                    => array_slice( self::log_entries(), 0, 20 ),
 			),
@@ -343,31 +654,59 @@ final class Royal_Draft_Publisher {
 			delete_transient( $once_id );
 		}
 
-		$authors = array_values(
+		$post_types          = self::available_post_types();
+		$allowed_post_types  = self::active_allowed_post_types( $settings );
+		$default_post_type   = self::default_post_type( $settings );
+		$unavailable_types   = self::unavailable_saved_post_types( $settings );
+		$post_type_kpi_label = self::post_types_kpi_label( $allowed_post_types, $default_post_type );
+		$cat_support_count   = 0;
+		$tag_support_count   = 0;
+		foreach ( $allowed_post_types as $pt_slug ) {
+			if ( self::post_type_supports_taxonomy( $pt_slug, 'category' ) ) {
+				++$cat_support_count;
+			}
+			if ( self::post_type_supports_taxonomy( $pt_slug, 'post_tag' ) ) {
+				++$tag_support_count;
+			}
+		}
+		$selected_count = count( $allowed_post_types );
+		$authors        = array_values(
 			array_filter(
 				get_users(
 					array(
-						'capability' => 'edit_posts',
-						'orderby'    => 'display_name',
-						'order'      => 'ASC',
+						'orderby' => 'display_name',
+						'order'   => 'ASC',
 					)
 				),
-				function ( $user ) {
-					return self::valid_author( $user->ID );
+				function ( $user ) use ( $post_types ) {
+					if ( ! user_can( $user, 'upload_files' ) ) {
+						return false;
+					}
+					if ( user_can( $user, 'edit_posts' ) ) {
+						return true;
+					}
+					foreach ( array_keys( $post_types ) as $pt_slug ) {
+						$caps = self::post_type_caps( $pt_slug );
+						if ( user_can( $user, $caps['edit'] ) ) {
+							return true;
+						}
+					}
+					return false;
 				}
 			)
 		);
-		$log              = self::log_entries();
-		$has_key          = ! empty( $settings['key_hash'] );
-		$is_active        = ! empty( $settings['enabled'] ) && $has_key;
-		$api_base         = rest_url( RDP_NAMESPACE );
-		$post_mode        = self::sanitize_post_mode( $settings['post_mode'] );
-		$rate_limit       = self::rate_limit_status( $settings );
+		$log               = self::log_entries();
+		$has_key           = ! empty( $settings['key_hash'] );
+		$is_active         = ! empty( $settings['enabled'] ) && $has_key;
+		$api_base          = rest_url( RDP_NAMESPACE );
+		$post_mode         = self::sanitize_post_mode( $settings['post_mode'] );
+		$rate_limit        = self::rate_limit_status( $settings );
 		$schedule_enabled  = ! empty( $settings['schedule_enabled'] );
 		$next_date         = '' !== (string) $settings['schedule_next_date'] ? (string) $settings['schedule_next_date'] : (string) $settings['schedule_start_date'];
-		$custom_taxonomies = self::available_custom_taxonomies();
-		$active_taxonomies = self::active_allowed_taxonomies( $settings );
-		$warn_notices      = array( 'noauthor', 'nopublishcap', 'badschedule', 'nokey' );
+		$tax_target_types  = ! empty( $allowed_post_types ) ? $allowed_post_types : array( $default_post_type );
+		$custom_taxonomies = self::available_custom_taxonomies( $tax_target_types );
+		$active_taxonomies = self::active_allowed_taxonomies( $settings, $tax_target_types );
+		$warn_notices      = array( 'badposttype', 'noauthor', 'nopublishcap', 'badschedule', 'nokey' );
 		?>
 		<div class="wrap rdp-wrap">
 			<div class="rdp-hero">
@@ -392,6 +731,10 @@ final class Royal_Draft_Publisher {
 					</div>
 				</div>
 				<div class="rdp-hero-stats">
+					<div class="rdp-kpi">
+						<div class="rdp-kpi-label"><?php esc_html_e( 'Post Types', 'royal-draft-publisher' ); ?></div>
+						<div id="rdp-kpi-post-type" class="rdp-kpi-val"><?php echo esc_html( $post_type_kpi_label ); ?></div>
+					</div>
 					<div class="rdp-kpi">
 						<div class="rdp-kpi-label"><?php esc_html_e( 'Security Mode', 'royal-draft-publisher' ); ?></div>
 						<div id="rdp-kpi-mode" class="rdp-kpi-val"><?php echo esc_html( self::mode_label( $post_mode ) ); ?></div>
@@ -462,9 +805,20 @@ final class Royal_Draft_Publisher {
 									<?php foreach ( $authors as $author ) : ?>
 										<?php
 										$is_admin_user = user_can( $author, 'manage_options' );
-										$can_publish   = user_can( $author, 'publish_posts' );
+										$edit_types    = array();
+										$publish_types = array();
+										foreach ( array_keys( $post_types ) as $pt_slug ) {
+											$caps = self::post_type_caps( $pt_slug );
+											if ( user_can( $author, $caps['edit'] ) ) {
+												$edit_types[] = $pt_slug;
+											}
+											if ( user_can( $author, $caps['publish'] ) ) {
+												$publish_types[] = $pt_slug;
+											}
+										}
+										$can_publish = in_array( $default_post_type, $publish_types, true );
 										?>
-										<option value="<?php echo esc_attr( $author->ID ); ?>" data-is-admin="<?php echo $is_admin_user ? '1' : '0'; ?>" data-can-publish="<?php echo $can_publish ? '1' : '0'; ?>" <?php selected( (int) $settings['author_id'], $author->ID ); ?>>
+										<option value="<?php echo esc_attr( $author->ID ); ?>" data-is-admin="<?php echo $is_admin_user ? '1' : '0'; ?>" data-can-publish="<?php echo $can_publish ? '1' : '0'; ?>" data-edit-types="<?php echo esc_attr( implode( ',', $edit_types ) ); ?>" data-publish-types="<?php echo esc_attr( implode( ',', $publish_types ) ); ?>" <?php selected( (int) $settings['author_id'], $author->ID ); ?>>
 											<?php echo esc_html( $author->display_name . ' (' . $author->user_login . ')' ); ?>
 										</option>
 									<?php endforeach; ?>
@@ -474,10 +828,77 @@ final class Royal_Draft_Publisher {
 									<span>&#9888;</span>
 									<span><?php esc_html_e( 'This account has Administrator privileges. Creating and selecting a dedicated Editor user is recommended.', 'royal-draft-publisher' ); ?></span>
 								</div>
+								<div id="rdp-author-edit-warn" class="rdp-admin-warn" hidden>
+									<span>&#9888;</span>
+									<span id="rdp-author-edit-warn-text"><?php esc_html_e( 'This user lacks permission to edit/create items for one or more selected post types.', 'royal-draft-publisher' ); ?></span>
+								</div>
 								<div id="rdp-author-publish-warn" class="rdp-admin-warn" hidden>
 									<span>&#9888;</span>
-									<span><?php esc_html_e( 'This user lacks the publish_posts capability required for Schedule-Only or Draft & Schedule mode. Select an Editor or Author.', 'royal-draft-publisher' ); ?></span>
+									<span id="rdp-author-publish-warn-text"><?php esc_html_e( 'This user lacks permission to publish/schedule items for one or more selected post types in Schedule-Only or Draft & Schedule mode.', 'royal-draft-publisher' ); ?></span>
 								</div>
+							</div>
+
+							<div class="rdp-field">
+								<label class="rdp-field-label"><?php esc_html_e( 'Allowed post types', 'royal-draft-publisher' ); ?></label>
+								<div id="rdp-post-type-box" class="rdp-taxonomy-box">
+									<div class="rdp-taxonomy-list">
+										<?php foreach ( $post_types as $pt_slug => $pt_obj ) : ?>
+											<?php
+											$pt_label    = self::post_type_label( $pt_slug );
+											$is_custom   = self::is_custom_post_type( $pt_obj );
+											$pt_cats     = self::post_type_supports_taxonomy( $pt_slug, 'category' );
+											$pt_tags     = self::post_type_supports_taxonomy( $pt_slug, 'post_tag' );
+											$pt_checked  = in_array( $pt_slug, $allowed_post_types, true );
+											$pt_input_id = 'rdp-pt-' . sanitize_html_class( $pt_slug );
+											?>
+											<label class="rdp-taxonomy-item" for="<?php echo esc_attr( $pt_input_id ); ?>">
+												<input id="<?php echo esc_attr( $pt_input_id ); ?>" type="checkbox" name="allowed_post_types[]" value="<?php echo esc_attr( $pt_slug ); ?>" <?php checked( $pt_checked ); ?> />
+												<span class="rdp-taxonomy-meta">
+													<span class="rdp-taxonomy-name">
+														<?php echo esc_html( $pt_label ); ?>
+														<?php if ( $is_custom ) : ?>
+															<span class="rdp-type-badge"><?php esc_html_e( 'Custom', 'royal-draft-publisher' ); ?></span>
+														<?php endif; ?>
+													</span>
+													<span class="rdp-taxonomy-sub">
+														<code><?php echo esc_html( $pt_slug ); ?></code>
+														<?php if ( $pt_cats ) : ?>
+															&middot; <?php esc_html_e( 'Categories', 'royal-draft-publisher' ); ?>
+														<?php endif; ?>
+														<?php if ( $pt_tags ) : ?>
+															&middot; <?php esc_html_e( 'Tags', 'royal-draft-publisher' ); ?>
+														<?php endif; ?>
+													</span>
+												</span>
+											</label>
+										<?php endforeach; ?>
+									</div>
+								</div>
+								<p class="rdp-field-desc"><?php esc_html_e( 'Check one or more post types (including Custom Post Types) that the API key may create, check, read, and update.', 'royal-draft-publisher' ); ?></p>
+								<div id="rdp-post-type-missing-warn" class="rdp-admin-warn" <?php echo empty( $unavailable_types ) ? 'hidden' : ''; ?>>
+									<span>&#9888;</span>
+									<span>
+										<?php
+										printf(
+											/* translators: %s: comma-separated post type slugs. */
+											esc_html__( 'Previously selected post type(s) no longer registered: %s. Review your selection and save settings.', 'royal-draft-publisher' ),
+											esc_html( implode( ', ', $unavailable_types ) )
+										);
+										?>
+									</span>
+								</div>
+							</div>
+
+							<div class="rdp-field">
+								<label class="rdp-field-label" for="rdp-post-type"><?php esc_html_e( 'Default post type', 'royal-draft-publisher' ); ?></label>
+								<select id="rdp-post-type" class="rdp-select" name="post_type">
+									<?php foreach ( $allowed_post_types as $pt_slug ) : ?>
+										<option value="<?php echo esc_attr( $pt_slug ); ?>" <?php selected( $default_post_type, $pt_slug ); ?>>
+											<?php echo esc_html( self::post_type_label( $pt_slug ) . ' (' . $pt_slug . ')' ); ?>
+										</option>
+									<?php endforeach; ?>
+								</select>
+								<p class="rdp-field-desc"><?php esc_html_e( 'Used automatically when an API request omits the "post_type" parameter.', 'royal-draft-publisher' ); ?></p>
 							</div>
 
 							<div class="rdp-field">
@@ -549,9 +970,9 @@ final class Royal_Draft_Publisher {
 
 							<div class="rdp-field">
 								<label class="rdp-field-label"><?php esc_html_e( 'Allowed custom taxonomies', 'royal-draft-publisher' ); ?></label>
-								<div class="rdp-taxonomy-box">
+								<div id="rdp-taxonomy-box" class="rdp-taxonomy-box">
 									<?php if ( empty( $custom_taxonomies ) ) : ?>
-										<p class="rdp-taxonomy-empty"><?php esc_html_e( 'No additional taxonomies are registered for posts on this site.', 'royal-draft-publisher' ); ?></p>
+										<p class="rdp-taxonomy-empty"><?php esc_html_e( 'No additional taxonomies are registered for the selected post type(s) on this site.', 'royal-draft-publisher' ); ?></p>
 									<?php else : ?>
 										<div class="rdp-taxonomy-list">
 											<?php foreach ( $custom_taxonomies as $tax_slug => $tax_obj ) : ?>
@@ -563,6 +984,12 @@ final class Royal_Draft_Publisher {
 												$term_count = is_wp_error( $term_count ) ? 0 : (int) $term_count;
 												$is_checked = in_array( $tax_slug, $active_taxonomies, true );
 												$input_id   = 'rdp-tax-' . sanitize_html_class( $tax_slug );
+												$tax_types  = array();
+												foreach ( $tax_target_types as $pt_slug ) {
+													if ( self::post_type_supports_taxonomy( $pt_slug, $tax_slug ) ) {
+														$tax_types[] = $pt_slug;
+													}
+												}
 												?>
 												<label class="rdp-taxonomy-item" for="<?php echo esc_attr( $input_id ); ?>">
 													<input id="<?php echo esc_attr( $input_id ); ?>" type="checkbox" name="allowed_taxonomies[]" value="<?php echo esc_attr( $tax_slug ); ?>" <?php checked( $is_checked ); ?> />
@@ -580,6 +1007,10 @@ final class Royal_Draft_Publisher {
 																(int) $term_count
 															);
 															?>
+															<?php if ( $selected_count > 1 && ! empty( $tax_types ) ) : ?>
+																&middot;
+																<?php echo esc_html( implode( ', ', $tax_types ) ); ?>
+															<?php endif; ?>
 														</span>
 													</span>
 												</label>
@@ -587,7 +1018,21 @@ final class Royal_Draft_Publisher {
 										</div>
 									<?php endif; ?>
 								</div>
-								<p class="rdp-field-desc"><?php esc_html_e( 'Checked taxonomies can be set or replaced via the API using existing term slugs only (via "<taxonomy>_slugs" or "taxonomies"). New terms are never auto-created. Categories and tags remain separately managed.', 'royal-draft-publisher' ); ?></p>
+								<p id="rdp-taxonomy-desc" class="rdp-field-desc">
+									<?php
+									if ( 0 === $cat_support_count && 0 === $tag_support_count ) {
+										esc_html_e( 'Checked taxonomies can be set or replaced via the API using existing term slugs only (via "<taxonomy>_slugs" or "taxonomies"). New terms are never auto-created. Built-in categories and tags are not registered for the selected post type(s), so they are optional.', 'royal-draft-publisher' );
+									} elseif ( 0 === $cat_support_count && $tag_support_count === $selected_count ) {
+										esc_html_e( 'Checked taxonomies can be set or replaced via the API using existing term slugs only (via "<taxonomy>_slugs" or "taxonomies"). New terms are never auto-created. Built-in categories are not registered for the selected post type(s), so category_slugs is optional.', 'royal-draft-publisher' );
+									} elseif ( 0 === $tag_support_count && $cat_support_count === $selected_count ) {
+										esc_html_e( 'Checked taxonomies can be set or replaced via the API using existing term slugs only (via "<taxonomy>_slugs" or "taxonomies"). New terms are never auto-created. Built-in tags are not registered for the selected post type(s), so tags is optional.', 'royal-draft-publisher' );
+									} elseif ( $cat_support_count === $selected_count && $tag_support_count === $selected_count ) {
+										esc_html_e( 'Checked taxonomies can be set or replaced via the API using existing term slugs only (via "<taxonomy>_slugs" or "taxonomies"). New terms are never auto-created. Categories and tags remain separately managed.', 'royal-draft-publisher' );
+									} else {
+										esc_html_e( 'Checked taxonomies can be set or replaced via the API using existing term slugs only (via "<taxonomy>_slugs" or "taxonomies"). New terms are never auto-created. Built-in categories and tags are required/allowed per post type support.', 'royal-draft-publisher' );
+									}
+									?>
+								</p>
 							</div>
 
 							<div class="rdp-field">
@@ -877,6 +1322,22 @@ final class Royal_Draft_Publisher {
 		$settings               = self::settings();
 		$prev_start             = (string) $settings['schedule_start_date'];
 		$prev_next              = (string) $settings['schedule_next_date'];
+		$available_post_types   = array_keys( self::available_post_types() );
+		if ( array_key_exists( 'allowed_post_types', $extra ) ) {
+			$allowed_post_types = array_values( array_intersect( self::saved_allowed_post_types( $extra['allowed_post_types'] ), $available_post_types ) );
+		} elseif ( array_key_exists( 'post_type', $extra ) ) {
+			$single_pt          = self::sanitize_post_type( $extra['post_type'] );
+			$allowed_post_types = in_array( $single_pt, $available_post_types, true ) ? array( $single_pt ) : array();
+		} else {
+			$allowed_post_types = self::active_allowed_post_types( $settings );
+		}
+		if ( empty( $allowed_post_types ) ) {
+			return new WP_Error( 'rdp_badposttype', __( 'Select at least one valid post type registered on this site.', 'royal-draft-publisher' ) );
+		}
+		$post_type              = array_key_exists( 'post_type', $extra ) ? self::sanitize_post_type( $extra['post_type'] ) : self::default_post_type( $settings );
+		if ( ! in_array( $post_type, $allowed_post_types, true ) ) {
+			$post_type = $allowed_post_types[0];
+		}
 		$post_mode              = isset( $extra['post_mode'] ) ? self::sanitize_post_mode( $extra['post_mode'] ) : self::sanitize_post_mode( $settings['post_mode'] );
 		$hourly_limit           = isset( $extra['hourly_limit'] ) ? self::sanitize_hourly_limit( $extra['hourly_limit'] ) : self::sanitize_hourly_limit( $settings['hourly_limit'] );
 		$schedule_enabled       = isset( $extra['schedule_enabled'] ) ? (bool) $extra['schedule_enabled'] : false;
@@ -885,12 +1346,27 @@ final class Royal_Draft_Publisher {
 		$schedule_interval_days = isset( $extra['schedule_interval_days'] ) ? max( 1, min( 30, absint( $extra['schedule_interval_days'] ) ) ) : 1;
 		$schedule_reset_next    = ! empty( $extra['schedule_reset_next'] );
 
-		$author_id = absint( $author_id );
-		if ( ! self::valid_author( $author_id, false ) ) {
-			return new WP_Error( 'rdp_noauthor', __( 'Choose a valid author user first.', 'royal-draft-publisher' ) );
+		$author_id    = absint( $author_id );
+		$missing_caps = self::missing_author_caps_for_types( $author_id, $allowed_post_types, 'draft' !== $post_mode );
+		if ( ! empty( $missing_caps['edit'] ) ) {
+			return new WP_Error(
+				'rdp_noauthor',
+				sprintf(
+					/* translators: %s: comma-separated post type slugs. */
+					__( 'Choose a valid author user with permission to edit all selected post types (missing: %s).', 'royal-draft-publisher' ),
+					implode( ', ', $missing_caps['edit'] )
+				)
+			);
 		}
-		if ( 'draft' !== $post_mode && ! self::valid_author( $author_id, true ) ) {
-			return new WP_Error( 'rdp_nopublishcap', __( 'The selected author must have permission to publish/schedule posts for Schedule-Only or Both mode.', 'royal-draft-publisher' ) );
+		if ( 'draft' !== $post_mode && ! empty( $missing_caps['publish'] ) ) {
+			return new WP_Error(
+				'rdp_nopublishcap',
+				sprintf(
+					/* translators: %s: comma-separated post type slugs. */
+					__( 'The selected author must have permission to publish/schedule all selected post types for Schedule-Only or Both mode (missing: %s).', 'royal-draft-publisher' ),
+					implode( ', ', $missing_caps['publish'] )
+				)
+			);
 		}
 
 		if ( '' !== $schedule_start_date ) {
@@ -923,6 +1399,8 @@ final class Royal_Draft_Publisher {
 		$settings['author_id']              = $author_id;
 		$settings['max_image_mb']           = max( 1, min( 20, absint( $max_mb ) ) );
 		$settings['hourly_limit']           = $hourly_limit;
+		$settings['post_type']              = $post_type;
+		$settings['allowed_post_types']     = $allowed_post_types;
 		$settings['post_mode']              = $post_mode;
 		$settings['schedule_enabled']       = $schedule_enabled;
 		$settings['schedule_start_date']    = $schedule_start_date;
@@ -930,26 +1408,55 @@ final class Royal_Draft_Publisher {
 		$settings['schedule_interval_days'] = $schedule_interval_days;
 		$settings['schedule_next_date']     = $schedule_next_date;
 		if ( array_key_exists( 'allowed_taxonomies', $extra ) ) {
-			$settings['allowed_taxonomies'] = self::sanitize_allowed_taxonomies_for_save( $extra['allowed_taxonomies'] );
+			$settings['allowed_taxonomies'] = self::sanitize_allowed_taxonomies_for_save( $extra['allowed_taxonomies'], $allowed_post_types );
 		} else {
-			$settings['allowed_taxonomies'] = self::active_allowed_taxonomies( $settings );
+			$settings['allowed_taxonomies'] = self::active_allowed_taxonomies( $settings, $allowed_post_types );
 		}
 
 		self::save_settings( $settings );
 		return $settings;
 	}
 
-	private static function perform_generate_key( $author_id = 0 ) {
+	private static function perform_generate_key( $author_id = 0, $allowed_post_types = null, $default_post_type = '' ) {
 		$settings = self::settings();
 		if ( $author_id > 0 ) {
 			$settings['author_id'] = absint( $author_id );
 		}
-		$require_publish = ( 'draft' !== self::sanitize_post_mode( $settings['post_mode'] ) );
-		if ( ! self::valid_author( (int) $settings['author_id'], false ) ) {
-			return new WP_Error( 'rdp_noauthor', __( 'Choose a valid author user first.', 'royal-draft-publisher' ) );
+		if ( is_array( $allowed_post_types ) ) {
+			$available                      = array_keys( self::available_post_types() );
+			$settings['allowed_post_types'] = array_values( array_intersect( self::saved_allowed_post_types( $allowed_post_types ), $available ) );
 		}
-		if ( $require_publish && ! self::valid_author( (int) $settings['author_id'], true ) ) {
-			return new WP_Error( 'rdp_nopublishcap', __( 'The selected author must have permission to publish/schedule posts for Schedule-Only or Both mode.', 'royal-draft-publisher' ) );
+		if ( '' !== $default_post_type ) {
+			$settings['post_type'] = self::sanitize_post_type( $default_post_type );
+		}
+		$active_post_types = self::active_allowed_post_types( $settings );
+		if ( empty( $active_post_types ) ) {
+			return new WP_Error( 'rdp_badposttype', __( 'Select at least one valid post type registered on this site before generating an API key.', 'royal-draft-publisher' ) );
+		}
+		if ( ! in_array( self::configured_post_type( $settings ), $active_post_types, true ) ) {
+			$settings['post_type'] = $active_post_types[0];
+		}
+		$require_publish = ( 'draft' !== self::sanitize_post_mode( $settings['post_mode'] ) );
+		$missing_caps    = self::missing_author_caps_for_types( (int) $settings['author_id'], $active_post_types, $require_publish );
+		if ( ! empty( $missing_caps['edit'] ) ) {
+			return new WP_Error(
+				'rdp_noauthor',
+				sprintf(
+					/* translators: %s: comma-separated post type slugs. */
+					__( 'Choose a valid author user with permission to edit all selected post types (missing: %s).', 'royal-draft-publisher' ),
+					implode( ', ', $missing_caps['edit'] )
+				)
+			);
+		}
+		if ( $require_publish && ! empty( $missing_caps['publish'] ) ) {
+			return new WP_Error(
+				'rdp_nopublishcap',
+				sprintf(
+					/* translators: %s: comma-separated post type slugs. */
+					__( 'The selected author must have permission to publish/schedule all selected post types for Schedule-Only or Both mode (missing: %s).', 'royal-draft-publisher' ),
+					implode( ', ', $missing_caps['publish'] )
+				)
+			);
 		}
 		self::clear_key_budget_transient( (string) $settings['key_hash'] );
 		$key                     = 'rdp_live_' . bin2hex( random_bytes( 24 ) );
@@ -997,6 +1504,12 @@ final class Royal_Draft_Publisher {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$post_mode = isset( $_POST['post_mode'] ) ? sanitize_key( wp_unslash( $_POST['post_mode'] ) ) : 'draft';
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$post_type_submitted = isset( $_POST['post_type'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$post_type = $post_type_submitted ? sanitize_key( wp_unslash( $_POST['post_type'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- nonce checked above; sanitized by saved_allowed_post_types().
+		$allowed_post_types = isset( $_POST['allowed_post_types'] ) ? self::saved_allowed_post_types( wp_unslash( $_POST['allowed_post_types'] ) ) : array();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$schedule_enabled = ! empty( $_POST['schedule_enabled'] );
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$schedule_start_date = isset( $_POST['schedule_start_date'] ) ? sanitize_text_field( wp_unslash( $_POST['schedule_start_date'] ) ) : '';
@@ -1009,21 +1522,21 @@ final class Royal_Draft_Publisher {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- nonce checked above; sanitized by saved_allowed_taxonomies().
 		$allowed_taxonomies = isset( $_POST['allowed_taxonomies'] ) ? self::saved_allowed_taxonomies( wp_unslash( $_POST['allowed_taxonomies'] ) ) : array();
 
-		$result = self::perform_save_settings(
-			$enabled,
-			$author_id,
-			$max_mb,
-			array(
-				'hourly_limit'           => $hourly_limit,
-				'post_mode'              => $post_mode,
-				'schedule_enabled'       => $schedule_enabled,
-				'schedule_start_date'    => $schedule_start_date,
-				'schedule_time'          => $schedule_time,
-				'schedule_interval_days' => $schedule_interval,
-				'schedule_reset_next'    => $schedule_reset_next,
-				'allowed_taxonomies'     => $allowed_taxonomies,
-			)
+		$extra = array(
+			'hourly_limit'           => $hourly_limit,
+			'post_mode'              => $post_mode,
+			'allowed_post_types'     => $allowed_post_types,
+			'schedule_enabled'       => $schedule_enabled,
+			'schedule_start_date'    => $schedule_start_date,
+			'schedule_time'          => $schedule_time,
+			'schedule_interval_days' => $schedule_interval,
+			'schedule_reset_next'    => $schedule_reset_next,
+			'allowed_taxonomies'     => $allowed_taxonomies,
 		);
+		if ( $post_type_submitted ) {
+			$extra['post_type'] = $post_type;
+		}
+		$result = self::perform_save_settings( $enabled, $author_id, $max_mb, $extra );
 		if ( is_wp_error( $result ) ) {
 			$code = str_replace( 'rdp_', '', $result->get_error_code() );
 			self::redirect_notice( '' !== self::notice_text( $code ) ? $code : 'noauthor' );
@@ -1077,6 +1590,12 @@ final class Royal_Draft_Publisher {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$post_mode = isset( $_POST['post_mode'] ) ? sanitize_key( wp_unslash( $_POST['post_mode'] ) ) : 'draft';
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$post_type_submitted = isset( $_POST['post_type'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$post_type = $post_type_submitted ? sanitize_key( wp_unslash( $_POST['post_type'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- nonce checked above; sanitized by saved_allowed_post_types().
+		$allowed_post_types = isset( $_POST['allowed_post_types'] ) ? self::saved_allowed_post_types( wp_unslash( $_POST['allowed_post_types'] ) ) : array();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$schedule_enabled = ! empty( $_POST['schedule_enabled'] ) && '0' !== (string) $_POST['schedule_enabled'];
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$schedule_start_date = isset( $_POST['schedule_start_date'] ) ? sanitize_text_field( wp_unslash( $_POST['schedule_start_date'] ) ) : '';
@@ -1089,21 +1608,21 @@ final class Royal_Draft_Publisher {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- nonce checked above; sanitized by saved_allowed_taxonomies().
 		$allowed_taxonomies = isset( $_POST['allowed_taxonomies'] ) ? self::saved_allowed_taxonomies( wp_unslash( $_POST['allowed_taxonomies'] ) ) : array();
 
-		$result = self::perform_save_settings(
-			$enabled,
-			$author_id,
-			$max_mb,
-			array(
-				'hourly_limit'           => $hourly_limit,
-				'post_mode'              => $post_mode,
-				'schedule_enabled'       => $schedule_enabled,
-				'schedule_start_date'    => $schedule_start_date,
-				'schedule_time'          => $schedule_time,
-				'schedule_interval_days' => $schedule_interval,
-				'schedule_reset_next'    => $schedule_reset_next,
-				'allowed_taxonomies'     => $allowed_taxonomies,
-			)
+		$extra = array(
+			'hourly_limit'           => $hourly_limit,
+			'post_mode'              => $post_mode,
+			'allowed_post_types'     => $allowed_post_types,
+			'schedule_enabled'       => $schedule_enabled,
+			'schedule_start_date'    => $schedule_start_date,
+			'schedule_time'          => $schedule_time,
+			'schedule_interval_days' => $schedule_interval,
+			'schedule_reset_next'    => $schedule_reset_next,
+			'allowed_taxonomies'     => $allowed_taxonomies,
 		);
+		if ( $post_type_submitted ) {
+			$extra['post_type'] = $post_type;
+		}
+		$result = self::perform_save_settings( $enabled, $author_id, $max_mb, $extra );
 		if ( is_wp_error( $result ) ) {
 			wp_send_json_error( array( 'message' => $result->get_error_message() ), 422 );
 		}
@@ -1119,7 +1638,11 @@ final class Royal_Draft_Publisher {
 		self::require_ajax_admin();
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$author_id = isset( $_POST['author_id'] ) ? absint( $_POST['author_id'] ) : 0;
-		$result    = self::perform_generate_key( $author_id );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- nonce checked above; sanitized by saved_allowed_post_types().
+		$allowed_post_types = isset( $_POST['allowed_post_types'] ) ? self::saved_allowed_post_types( wp_unslash( $_POST['allowed_post_types'] ) ) : null;
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$post_type = isset( $_POST['post_type'] ) ? sanitize_key( wp_unslash( $_POST['post_type'] ) ) : '';
+		$result    = self::perform_generate_key( $author_id, $allowed_post_types, $post_type );
 		if ( is_wp_error( $result ) ) {
 			wp_send_json_error( array( 'message' => $result->get_error_message() ), 422 );
 		}
@@ -1167,12 +1690,19 @@ final class Royal_Draft_Publisher {
 		);
 	}
 
-	private static function valid_author( $user_id, $require_publish = false ) {
+	private static function valid_author( $user_id, $require_publish = false, $post_type = null ) {
 		$user = get_user_by( 'id', (int) $user_id );
-		if ( ! $user || ! user_can( $user, 'edit_posts' ) || ! user_can( $user, 'upload_files' ) ) {
+		if ( ! $user || ! user_can( $user, 'upload_files' ) ) {
 			return false;
 		}
-		if ( $require_publish && ! user_can( $user, 'publish_posts' ) ) {
+		if ( null === $post_type ) {
+			$post_type = self::configured_post_type( self::settings() );
+		}
+		$caps = self::post_type_caps( $post_type );
+		if ( ! user_can( $user, $caps['edit'] ) ) {
+			return false;
+		}
+		if ( $require_publish && ! user_can( $user, $caps['publish'] ) ) {
 			return false;
 		}
 		return true;
@@ -1225,6 +1755,7 @@ final class Royal_Draft_Publisher {
 		$sig      = ( ! empty( $settings['enabled'] ) ? '1' : '0' )
 			. '|' . (string) $settings['key_hash']
 			. '|' . (int) $settings['author_id']
+			. '|' . implode( ',', self::active_allowed_post_types( $settings ) ) . ':' . self::default_post_type( $settings )
 			. '|' . self::sanitize_post_mode( $settings['post_mode'] )
 			. '|' . self::sanitize_hourly_limit( $settings['hourly_limit'] )
 			. '|' . hash( 'sha256', $key );
@@ -1277,9 +1808,10 @@ final class Royal_Draft_Publisher {
 			return new WP_Error( 'rdp_invalid_key', __( 'Invalid API key.', 'royal-draft-publisher' ), array( 'status' => 401 ) );
 		}
 
+		$post_type       = self::default_post_type( $settings );
 		$require_publish = ( 'draft' !== self::sanitize_post_mode( $settings['post_mode'] ) );
-		if ( ! self::valid_author( (int) $settings['author_id'], $require_publish ) ) {
-			return new WP_Error( 'rdp_invalid_author', __( 'The configured post author does not have the required capabilities for the active mode.', 'royal-draft-publisher' ), array( 'status' => 403 ) );
+		if ( ! self::valid_author( (int) $settings['author_id'], $require_publish, $post_type ) ) {
+			return new WP_Error( 'rdp_invalid_author', __( 'The configured post author does not have the required capabilities for the active post type and mode.', 'royal-draft-publisher' ), array( 'status' => 403 ) );
 		}
 
 		// Overall request budget for this key per UTC hour bucket.
@@ -1373,12 +1905,14 @@ final class Royal_Draft_Publisher {
 	}
 
 	public static function route_ping( $request ) {
-		$settings         = self::settings();
-		$author           = get_user_by( 'id', (int) $settings['author_id'] );
-		$post_mode        = self::sanitize_post_mode( $settings['post_mode'] );
-		$allowed_statuses = self::allowed_post_statuses( $post_mode );
-		$candidate        = self::settings_schedule_candidate( $settings );
-		$rate_limit       = self::rate_limit_status( $settings );
+		$settings           = self::settings();
+		$author             = get_user_by( 'id', (int) $settings['author_id'] );
+		$allowed_post_types = self::active_allowed_post_types( $settings );
+		$post_type          = self::default_post_type( $settings );
+		$post_mode          = self::sanitize_post_mode( $settings['post_mode'] );
+		$allowed_statuses   = self::allowed_post_statuses( $post_mode );
+		$candidate          = self::settings_schedule_candidate( $settings );
+		$rate_limit         = self::rate_limit_status( $settings );
 
 		return self::ok( array(
 			'plugin'               => 'royal-draft-publisher',
@@ -1387,10 +1921,17 @@ final class Royal_Draft_Publisher {
 			'site_url'             => home_url( '/' ),
 			'author_id'            => $author ? $author->ID : 0,
 			'author_name'          => $author ? $author->display_name : '',
+			'post_type'            => $post_type,
+			'post_type_label'      => self::post_type_label( $post_type ),
+			'allowed_post_types'   => $allowed_post_types,
+			'post_types'           => self::ping_post_types_payload( $allowed_post_types ),
+			'post_type_available'  => ! empty( $allowed_post_types ),
+			'supports_categories'  => self::post_type_supports_taxonomy( $post_type, 'category' ),
+			'supports_tags'        => self::post_type_supports_taxonomy( $post_type, 'post_tag' ),
 			'draft_only'           => ( 'draft' === $post_mode ),
 			'post_mode'            => $post_mode,
 			'allowed_statuses'     => $allowed_statuses,
-			'allowed_taxonomies'   => self::active_allowed_taxonomies( $settings ),
+			'allowed_taxonomies'   => self::active_allowed_taxonomies( $settings, ! empty( $allowed_post_types ) ? $allowed_post_types : array( $post_type ) ),
 			'schedule_enabled'     => ! empty( $settings['schedule_enabled'] ),
 			'schedule_next'        => $candidate ? $candidate['post_date'] : '',
 			'site_timezone'        => wp_timezone_string(),
@@ -1419,9 +1960,12 @@ final class Royal_Draft_Publisher {
 		return self::ok( array( 'categories' => $out ) );
 	}
 
-	private static function find_posts_by_slug( $slug, $exclude_id = 0 ) {
+	private static function find_posts_by_slug( $slug, $exclude_id = 0, $post_type = null ) {
+		if ( null === $post_type ) {
+			$post_type = self::default_post_type( self::settings() );
+		}
 		$posts = get_posts( array(
-			'post_type'      => 'post',
+			'post_type'      => $post_type,
 			'post_status'    => array( 'publish', 'draft', 'pending', 'future', 'private' ),
 			'name'           => $slug,
 			'posts_per_page' => 10,
@@ -1431,26 +1975,45 @@ final class Royal_Draft_Publisher {
 	}
 
 	public static function route_check_slug( $request ) {
+		$settings = self::settings();
+		$allowed  = self::active_allowed_post_types( $settings );
+		if ( empty( $allowed ) ) {
+			return self::post_type_unavailable_error( self::configured_post_type( $settings ) );
+		}
+		if ( null !== $request->get_param( 'post_type' ) ) {
+			$resolved = self::resolve_request_post_type( $request, $settings );
+			if ( is_wp_error( $resolved ) ) {
+				return $resolved;
+			}
+			$target_types  = array( $resolved );
+			$response_type = $resolved;
+		} else {
+			$target_types  = $allowed;
+			$response_type = self::default_post_type( $settings );
+		}
 		$slug = sanitize_title( self::str_param( $request, 'slug' ) );
 		if ( '' === $slug ) {
 			return self::error( 'rdp_invalid_slug', __( 'A valid slug is required.', 'royal-draft-publisher' ), 422 );
 		}
 		$found = array();
-		foreach ( self::find_posts_by_slug( $slug ) as $post ) {
+		foreach ( self::find_posts_by_slug( $slug, 0, $target_types ) as $post ) {
 			$found[] = array(
-				'id'     => $post->ID,
-				'title'  => $post->post_title,
-				'status' => $post->post_status,
-				'slug'   => $post->post_name,
-				'link'   => get_permalink( $post ),
+				'id'        => $post->ID,
+				'post_type' => $post->post_type,
+				'title'     => $post->post_title,
+				'status'    => $post->post_status,
+				'slug'      => $post->post_name,
+				'link'      => get_permalink( $post ),
 			);
 		}
 		$page = get_page_by_path( $slug, OBJECT, 'page' );
 		return self::ok( array(
-			'slug'        => $slug,
-			'exists'      => ! empty( $found ),
-			'posts'       => $found,
-			'page_exists' => (bool) $page,
+			'slug'               => $slug,
+			'post_type'          => $response_type,
+			'checked_post_types' => $target_types,
+			'exists'             => ! empty( $found ),
+			'posts'              => $found,
+			'page_exists'        => (bool) $page,
 		) );
 	}
 
@@ -1768,25 +2331,36 @@ final class Royal_Draft_Publisher {
 		return array( 'category', 'post_tag', 'post_format', 'post_translations' );
 	}
 
-	private static function available_custom_taxonomies() {
-		$taxonomies = get_object_taxonomies( 'post', 'objects' );
-		if ( ! is_array( $taxonomies ) ) {
-			return array();
+	private static function available_custom_taxonomies( $post_types = null ) {
+		if ( null === $post_types ) {
+			$settings = self::settings();
+			$active   = self::active_allowed_post_types( $settings );
+			$types    = ! empty( $active ) ? $active : array( self::default_post_type( $settings ) );
+		} elseif ( is_array( $post_types ) ) {
+			$types = array_values( array_unique( array_filter( array_map( array( __CLASS__, 'sanitize_post_type' ), $post_types ) ) ) );
+		} else {
+			$types = array( self::sanitize_post_type( $post_types ) );
 		}
 		$excluded = self::excluded_custom_taxonomies();
 		$out      = array();
-		foreach ( $taxonomies as $slug => $tax ) {
-			if ( ! is_object( $tax ) ) {
+		foreach ( $types as $pt_slug ) {
+			$taxonomies = get_object_taxonomies( $pt_slug, 'objects' );
+			if ( ! is_array( $taxonomies ) ) {
 				continue;
 			}
-			$slug = sanitize_key( (string) $slug );
-			if ( '' === $slug || in_array( $slug, $excluded, true ) || ! empty( $tax->_builtin ) ) {
-				continue;
+			foreach ( $taxonomies as $slug => $tax ) {
+				if ( ! is_object( $tax ) ) {
+					continue;
+				}
+				$slug = sanitize_key( (string) $slug );
+				if ( '' === $slug || in_array( $slug, $excluded, true ) || ! empty( $tax->_builtin ) ) {
+					continue;
+				}
+				if ( empty( $tax->show_ui ) && empty( $tax->public ) && 'language' !== $slug ) {
+					continue;
+				}
+				$out[ $slug ] = $tax;
 			}
-			if ( empty( $tax->show_ui ) && empty( $tax->public ) && 'language' !== $slug ) {
-				continue;
-			}
-			$out[ $slug ] = $tax;
 		}
 		ksort( $out );
 		return $out;
@@ -1810,29 +2384,40 @@ final class Royal_Draft_Publisher {
 		return array_values( array_unique( $out ) );
 	}
 
-	private static function sanitize_allowed_taxonomies_for_save( $raw ) {
-		$available = array_keys( self::available_custom_taxonomies() );
+	private static function sanitize_allowed_taxonomies_for_save( $raw, $post_types = null ) {
+		$available = array_keys( self::available_custom_taxonomies( $post_types ) );
 		$saved     = self::saved_allowed_taxonomies( $raw );
 		return array_values( array_intersect( $saved, $available ) );
 	}
 
-	private static function active_allowed_taxonomies( $settings ) {
-		$available = array_keys( self::available_custom_taxonomies() );
+	private static function active_allowed_taxonomies( $settings, $post_types = null ) {
+		if ( null === $post_types ) {
+			$active     = self::active_allowed_post_types( $settings );
+			$post_types = ! empty( $active ) ? $active : array( self::default_post_type( $settings ) );
+		}
+		$available = array_keys( self::available_custom_taxonomies( $post_types ) );
 		$saved     = self::saved_allowed_taxonomies( isset( $settings['allowed_taxonomies'] ) ? $settings['allowed_taxonomies'] : array() );
 		return array_values( array_intersect( $saved, $available ) );
 	}
 
-	private static function resolve_taxonomy_terms( $taxonomy, $slugs ) {
-		if ( ! taxonomy_exists( $taxonomy ) || ! is_object_in_taxonomy( 'post', $taxonomy ) ) {
+	private static function resolve_taxonomy_terms( $taxonomy, $slugs, $post_type = null ) {
+		if ( null === $post_type ) {
+			$post_type = self::configured_post_type( self::settings() );
+		}
+		if ( ! taxonomy_exists( $taxonomy ) || ! is_object_in_taxonomy( $post_type, $taxonomy ) ) {
 			return self::error(
 				'rdp_taxonomy_not_found',
 				sprintf(
-					/* translators: %s: taxonomy slug. */
-					__( 'The "%s" taxonomy is not currently registered for posts on this site.', 'royal-draft-publisher' ),
-					$taxonomy
+					/* translators: 1: taxonomy slug, 2: post type slug. */
+					__( 'The "%1$s" taxonomy is not currently registered for the "%2$s" post type on this site.', 'royal-draft-publisher' ),
+					$taxonomy,
+					$post_type
 				),
 				422,
-				array( 'taxonomy' => $taxonomy )
+				array(
+					'taxonomy'  => $taxonomy,
+					'post_type' => $post_type,
+				)
 			);
 		}
 		if ( ! is_array( $slugs ) ) {
@@ -1907,8 +2492,11 @@ final class Royal_Draft_Publisher {
 		);
 	}
 
-	private static function parse_and_resolve_taxonomies( $request, $settings ) {
-		$available = array_keys( self::available_custom_taxonomies() );
+	private static function parse_and_resolve_taxonomies( $request, $settings, $post_type = null ) {
+		if ( null === $post_type ) {
+			$post_type = self::configured_post_type( $settings );
+		}
+		$available = array_keys( self::available_custom_taxonomies( $post_type ) );
 		$saved_raw = self::saved_allowed_taxonomies( isset( $settings['allowed_taxonomies'] ) ? $settings['allowed_taxonomies'] : array() );
 		$active    = array_values( array_intersect( $saved_raw, $available ) );
 		$excluded  = self::excluded_custom_taxonomies();
@@ -1968,7 +2556,7 @@ final class Royal_Draft_Publisher {
 
 		$resolved = array();
 		foreach ( $requested as $tax_slug => $raw_slugs ) {
-			$term_ids = self::resolve_taxonomy_terms( $tax_slug, $raw_slugs );
+			$term_ids = self::resolve_taxonomy_terms( $tax_slug, $raw_slugs, $post_type );
 			if ( is_wp_error( $term_ids ) ) {
 				return $term_ids;
 			}
@@ -2089,18 +2677,22 @@ final class Royal_Draft_Publisher {
 
 	private static function post_summary( $post ) {
 		$categories = array();
-		foreach ( get_the_category( $post->ID ) as $term ) {
-			$categories[] = array( 'id' => $term->term_id, 'name' => $term->name, 'slug' => $term->slug );
+		if ( self::post_type_supports_taxonomy( $post->post_type, 'category' ) ) {
+			foreach ( get_the_category( $post->ID ) as $term ) {
+				$categories[] = array( 'id' => $term->term_id, 'name' => $term->name, 'slug' => $term->slug );
+			}
 		}
 		$tags = array();
-		$tag_terms = get_the_tags( $post->ID );
-		if ( $tag_terms ) {
-			foreach ( $tag_terms as $term ) {
-				$tags[] = $term->name;
+		if ( self::post_type_supports_taxonomy( $post->post_type, 'post_tag' ) ) {
+			$tag_terms = get_the_tags( $post->ID );
+			if ( $tag_terms ) {
+				foreach ( $tag_terms as $term ) {
+					$tags[] = $term->name;
+				}
 			}
 		}
 		$taxonomies        = new stdClass();
-		$active_taxonomies = self::active_allowed_taxonomies( self::settings() );
+		$active_taxonomies = self::active_allowed_taxonomies( self::settings(), $post->post_type );
 		if ( ! empty( $active_taxonomies ) ) {
 			$tax_map = array();
 			foreach ( $active_taxonomies as $tax_slug ) {
@@ -2125,6 +2717,7 @@ final class Royal_Draft_Publisher {
 
 		return array(
 			'id'             => $post->ID,
+			'post_type'      => $post->post_type,
 			'title'          => $post->post_title,
 			'slug'           => $post->post_name,
 			'status'         => $post->post_status,
@@ -2220,12 +2813,17 @@ final class Royal_Draft_Publisher {
 	}
 
 	public static function route_create_post( $request ) {
-		$settings   = self::settings();
+		$settings  = self::settings();
+		$post_type = self::resolve_request_post_type( $request, $settings );
+		if ( is_wp_error( $post_type ) ) {
+			return $post_type;
+		}
 		$request_id = self::str_param( $request, 'client_request_id' );
 		if ( ! self::valid_request_id( $request_id ) ) {
 			return self::error( 'rdp_invalid_request_id', __( 'A client_request_id of 8-128 letters, numbers, dashes or underscores is required.', 'royal-draft-publisher' ), 422 );
 		}
-		$existing = self::find_by_request_id( $request_id, 'post' );
+		$allowed_post_types = self::active_allowed_post_types( $settings );
+		$existing           = self::find_by_request_id( $request_id, $allowed_post_types );
 		if ( $existing ) {
 			return self::ok( array( 'post' => self::post_summary( $existing ), 'idempotent' => true ) );
 		}
@@ -2247,6 +2845,19 @@ final class Royal_Draft_Publisher {
 			$target_status = ( 'future' === $post_mode ) ? 'future' : 'draft';
 		}
 
+		if ( ! self::valid_author( (int) $settings['author_id'], 'future' === $target_status, $post_type ) ) {
+			return self::error(
+				'rdp_invalid_author',
+				sprintf(
+					/* translators: %s: post type slug. */
+					__( 'The configured post author does not have the required capabilities for the "%s" post type.', 'royal-draft-publisher' ),
+					$post_type
+				),
+				403,
+				array( 'post_type' => $post_type )
+			);
+		}
+
 		$title   = sanitize_text_field( self::str_param( $request, 'title' ) );
 		$content = self::str_param( $request, 'content' );
 		$slug    = self::str_param( $request, 'slug' );
@@ -2263,7 +2874,7 @@ final class Royal_Draft_Publisher {
 			return $slug_check;
 		}
 
-		$conflicts = self::find_posts_by_slug( $slug );
+		$conflicts = self::find_posts_by_slug( $slug, 0, $post_type );
 		if ( $conflicts ) {
 			self::log( 'create_draft', 'slug_conflict', $conflicts[0]->ID, $slug );
 			return self::error(
@@ -2274,12 +2885,43 @@ final class Royal_Draft_Publisher {
 			);
 		}
 
-		$category_ids = self::resolve_categories( $request->get_param( 'category_slugs' ) );
-		if ( is_wp_error( $category_ids ) ) {
-			return $category_ids;
+		$supports_categories = self::post_type_supports_taxonomy( $post_type, 'category' );
+		$raw_categories      = $request->get_param( 'category_slugs' );
+		$category_ids        = array();
+		if ( $supports_categories ) {
+			$category_ids = self::resolve_categories( $raw_categories );
+			if ( is_wp_error( $category_ids ) ) {
+				return $category_ids;
+			}
+		} elseif ( ( is_array( $raw_categories ) && ! empty( $raw_categories ) ) || ( null !== $raw_categories && ! is_array( $raw_categories ) ) ) {
+			return self::error(
+				'rdp_category_not_supported',
+				sprintf(
+					/* translators: %s: post type slug. */
+					__( 'The "%s" post type does not support built-in categories.', 'royal-draft-publisher' ),
+					$post_type
+				),
+				422,
+				array( 'post_type' => $post_type )
+			);
 		}
 
-		$resolved_taxonomies = self::parse_and_resolve_taxonomies( $request, $settings );
+		$supports_tags = self::post_type_supports_taxonomy( $post_type, 'post_tag' );
+		$raw_tags      = $request->get_param( 'tags' );
+		if ( ! $supports_tags && ( ( is_array( $raw_tags ) && ! empty( $raw_tags ) ) || ( null !== $raw_tags && ! is_array( $raw_tags ) ) ) ) {
+			return self::error(
+				'rdp_tags_not_supported',
+				sprintf(
+					/* translators: %s: post type slug. */
+					__( 'The "%s" post type does not support built-in tags.', 'royal-draft-publisher' ),
+					$post_type
+				),
+				422,
+				array( 'post_type' => $post_type )
+			);
+		}
+
+		$resolved_taxonomies = self::parse_and_resolve_taxonomies( $request, $settings, $post_type );
 		if ( is_wp_error( $resolved_taxonomies ) ) {
 			return $resolved_taxonomies;
 		}
@@ -2310,15 +2952,17 @@ final class Royal_Draft_Publisher {
 		}
 
 		$insert = array(
-			'post_type'     => 'post',
-			'post_status'   => $target_status,
-			'post_author'   => (int) $settings['author_id'],
-			'post_title'    => $title,
-			'post_name'     => $slug,
-			'post_content'  => self::sanitize_content( $content ),
-			'post_excerpt'  => $excerpt,
-			'post_category' => $category_ids,
+			'post_type'    => $post_type,
+			'post_status'  => $target_status,
+			'post_author'  => (int) $settings['author_id'],
+			'post_title'   => $title,
+			'post_name'    => $slug,
+			'post_content' => self::sanitize_content( $content ),
+			'post_excerpt' => $excerpt,
 		);
+		if ( 'post' === $post_type && $supports_categories ) {
+			$insert['post_category'] = $category_ids;
+		}
 		if ( null !== $post_date ) {
 			$dt                      = DateTimeImmutable::createFromFormat( 'Y-m-d H:i:s', $post_date, wp_timezone() );
 			$insert['post_date']     = $post_date;
@@ -2336,9 +2980,15 @@ final class Royal_Draft_Publisher {
 			self::advance_schedule_next_date( $used_schedule_candidate );
 		}
 
-		$tag_ids = self::resolve_tags( $request->get_param( 'tags' ) );
-		if ( $tag_ids ) {
-			wp_set_post_terms( $post_id, $tag_ids, 'post_tag', false );
+		if ( 'post' !== $post_type && $supports_categories && ! empty( $category_ids ) ) {
+			wp_set_post_terms( $post_id, $category_ids, 'category', false );
+		}
+
+		if ( $supports_tags ) {
+			$tag_ids = self::resolve_tags( $raw_tags );
+			if ( $tag_ids ) {
+				wp_set_post_terms( $post_id, $tag_ids, 'post_tag', false );
+			}
 		}
 		if ( $featured_id ) {
 			set_post_thumbnail( $post_id, $featured_id );
@@ -2362,21 +3012,45 @@ final class Royal_Draft_Publisher {
 	}
 
 	public static function route_get_post( $request ) {
+		$settings           = self::settings();
+		$allowed_post_types = self::active_allowed_post_types( $settings );
+		if ( empty( $allowed_post_types ) ) {
+			return self::post_type_unavailable_error( self::configured_post_type( $settings ) );
+		}
 		$post = get_post( absint( $request['id'] ) );
-		if ( ! $post || 'post' !== $post->post_type || ! in_array( $post->post_status, array( 'draft', 'pending', 'publish', 'future' ), true ) ) {
+		if ( ! $post || ! in_array( $post->post_type, $allowed_post_types, true ) || ! in_array( $post->post_status, array( 'draft', 'pending', 'publish', 'future' ), true ) ) {
 			return self::error( 'rdp_post_not_found', __( 'Post not found.', 'royal-draft-publisher' ), 404 );
 		}
 		return self::ok( array( 'post' => self::post_summary( $post ) ) );
 	}
 
 	public static function route_update_post( $request ) {
-		$settings         = self::settings();
+		$settings           = self::settings();
+		$allowed_post_types = self::active_allowed_post_types( $settings );
+		if ( empty( $allowed_post_types ) ) {
+			return self::post_type_unavailable_error( self::configured_post_type( $settings ) );
+		}
 		$post_mode        = self::sanitize_post_mode( $settings['post_mode'] );
 		$allowed_statuses = self::allowed_post_statuses( $post_mode );
 
 		$post = get_post( absint( $request['id'] ) );
-		if ( ! $post || 'post' !== $post->post_type ) {
+		if ( ! $post || ! in_array( $post->post_type, $allowed_post_types, true ) ) {
 			return self::error( 'rdp_post_not_found', __( 'Post not found.', 'royal-draft-publisher' ), 404 );
+		}
+		$post_type     = $post->post_type;
+		$req_post_type = $request->get_param( 'post_type' );
+		if ( null !== $req_post_type ) {
+			$req_slug = is_string( $req_post_type ) ? sanitize_key( $req_post_type ) : '';
+			if ( '' === $req_slug || $req_slug !== $req_post_type || $req_slug !== $post_type ) {
+				return self::error(
+					'rdp_post_type_mismatch',
+					__( 'Changing an existing item\'s post_type is not allowed.', 'royal-draft-publisher' ),
+					422,
+					array(
+						'current_post_type' => $post_type,
+					)
+				);
+			}
 		}
 		if ( ! in_array( $post->post_status, $allowed_statuses, true ) ) {
 			return self::error(
@@ -2402,6 +3076,18 @@ final class Royal_Draft_Publisher {
 			$target_status = $raw_status;
 		} else {
 			$target_status = $post->post_status;
+		}
+		if ( ! self::valid_author( (int) $settings['author_id'], 'future' === $target_status, $post_type ) ) {
+			return self::error(
+				'rdp_invalid_author',
+				sprintf(
+					/* translators: %s: post type slug. */
+					__( 'The configured post author does not have the required capabilities for the "%s" post type.', 'royal-draft-publisher' ),
+					$post_type
+				),
+				403,
+				array( 'post_type' => $post_type )
+			);
 		}
 
 		$update   = array( 'ID' => $post->ID, 'post_status' => $target_status );
@@ -2435,7 +3121,7 @@ final class Royal_Draft_Publisher {
 			if ( is_wp_error( $slug_check ) ) {
 				return $slug_check;
 			}
-			$conflicts = self::find_posts_by_slug( $final_slug, $post->ID );
+			$conflicts = self::find_posts_by_slug( $final_slug, $post->ID, $post_type );
 			if ( $conflicts ) {
 				return self::error(
 					'rdp_slug_conflict',
@@ -2448,16 +3134,31 @@ final class Royal_Draft_Publisher {
 			$has_work = true;
 		}
 
-		$category_ids = null;
-		if ( null !== $request->get_param( 'category_slugs' ) ) {
-			$category_ids = self::resolve_categories( $request->get_param( 'category_slugs' ) );
-			if ( is_wp_error( $category_ids ) ) {
-				return $category_ids;
+		$supports_categories = self::post_type_supports_taxonomy( $post_type, 'category' );
+		$category_ids        = null;
+		$raw_categories      = $request->get_param( 'category_slugs' );
+		if ( null !== $raw_categories ) {
+			if ( $supports_categories ) {
+				$category_ids = self::resolve_categories( $raw_categories );
+				if ( is_wp_error( $category_ids ) ) {
+					return $category_ids;
+				}
+				$has_work = true;
+			} elseif ( ( is_array( $raw_categories ) && ! empty( $raw_categories ) ) || ! is_array( $raw_categories ) ) {
+				return self::error(
+					'rdp_category_not_supported',
+					sprintf(
+						/* translators: %s: post type slug. */
+						__( 'The "%s" post type does not support built-in categories.', 'royal-draft-publisher' ),
+						$post_type
+					),
+					422,
+					array( 'post_type' => $post_type )
+				);
 			}
-			$has_work = true;
 		}
 
-		$resolved_taxonomies = self::parse_and_resolve_taxonomies( $request, $settings );
+		$resolved_taxonomies = self::parse_and_resolve_taxonomies( $request, $settings, $post_type );
 		if ( is_wp_error( $resolved_taxonomies ) ) {
 			return $resolved_taxonomies;
 		}
@@ -2501,8 +3202,23 @@ final class Royal_Draft_Publisher {
 			}
 		}
 
-		if ( null !== $request->get_param( 'tags' ) ) {
-			$has_work = true;
+		$supports_tags = self::post_type_supports_taxonomy( $post_type, 'post_tag' );
+		$raw_tags      = $request->get_param( 'tags' );
+		if ( null !== $raw_tags ) {
+			if ( $supports_tags ) {
+				$has_work = true;
+			} elseif ( ( is_array( $raw_tags ) && ! empty( $raw_tags ) ) || ! is_array( $raw_tags ) ) {
+				return self::error(
+					'rdp_tags_not_supported',
+					sprintf(
+						/* translators: %s: post type slug. */
+						__( 'The "%s" post type does not support built-in tags.', 'royal-draft-publisher' ),
+						$post_type
+					),
+					422,
+					array( 'post_type' => $post_type )
+				);
+			}
 		}
 		foreach ( array( 'seo_title', 'meta_description', 'focus_keyword' ) as $seo_field ) {
 			if ( null !== $request->get_param( $seo_field ) ) {
@@ -2517,11 +3233,11 @@ final class Royal_Draft_Publisher {
 		if ( is_wp_error( $result ) || ! $result ) {
 			return self::error( 'rdp_update_failed', __( 'The post could not be updated.', 'royal-draft-publisher' ), 500 );
 		}
-		if ( null !== $category_ids ) {
+		if ( $supports_categories && null !== $category_ids ) {
 			wp_set_post_terms( $post->ID, $category_ids, 'category', false );
 		}
-		if ( null !== $request->get_param( 'tags' ) ) {
-			wp_set_post_terms( $post->ID, self::resolve_tags( $request->get_param( 'tags' ) ), 'post_tag', false );
+		if ( $supports_tags && null !== $raw_tags ) {
+			wp_set_post_terms( $post->ID, self::resolve_tags( $raw_tags ), 'post_tag', false );
 		}
 		if ( ! empty( $resolved_taxonomies ) ) {
 			$taxonomy_apply = self::apply_post_taxonomies( $post->ID, $resolved_taxonomies, false );

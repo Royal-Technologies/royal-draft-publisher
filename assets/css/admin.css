@@ -419,10 +419,26 @@
 }
 
 .rdp-taxonomy-name {
+	display: inline-flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
 	font-size: 13px;
 	font-weight: 600;
 	color: var(--rdp-text);
 	line-height: 1.3;
+}
+
+.rdp-type-badge {
+	display: inline-block;
+	padding: 1px 7px;
+	border-radius: 999px;
+	font-size: 10.5px;
+	font-weight: 700;
+	letter-spacing: 0.02em;
+	background: #eef2ff;
+	color: #3730a3;
+	border: 1px solid #c7d2fe;
 }
 
 .rdp-taxonomy-sub {

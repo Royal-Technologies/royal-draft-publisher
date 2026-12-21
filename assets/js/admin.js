@@ -7,6 +7,7 @@
 	}
 
 	var i18n = rdpAdmin.i18n || {};
+	var postTypesMeta = rdpAdmin.postTypes || {};
 	var state = {
 		hasKey: Boolean(rdpAdmin.hasKey)
 	};
@@ -15,8 +16,16 @@
 	var enabledInput = document.getElementById('rdp-enabled');
 	var authorSelect = document.getElementById('rdp-author');
 	var authorWarn = document.getElementById('rdp-author-admin-warn');
+	var authorEditWarn = document.getElementById('rdp-author-edit-warn');
+	var authorEditWarnText = document.getElementById('rdp-author-edit-warn-text');
 	var authorPublishWarn = document.getElementById('rdp-author-publish-warn');
+	var authorPublishWarnText = document.getElementById('rdp-author-publish-warn-text');
+	var postTypeBox = document.getElementById('rdp-post-type-box');
+	var postTypeSelect = document.getElementById('rdp-post-type');
+	var postTypeMissingWarn = document.getElementById('rdp-post-type-missing-warn');
 	var postModeSelect = document.getElementById('rdp-post-mode');
+	var taxonomyBox = document.getElementById('rdp-taxonomy-box');
+	var taxonomyDesc = document.getElementById('rdp-taxonomy-desc');
 	var scheduleEnabledInput = document.getElementById('rdp-schedule-enabled');
 	var scheduleFields = document.getElementById('rdp-schedule-fields');
 	var scheduleStartInput = document.getElementById('rdp-schedule-start');
@@ -41,6 +50,7 @@
 	var baseInput = document.getElementById('rdp-api-base-input');
 
 	var heroPill = document.getElementById('rdp-hero-status-pill');
+	var kpiPostType = document.getElementById('rdp-kpi-post-type');
 	var kpiMode = document.getElementById('rdp-kpi-mode');
 	var kpiMaxMb = document.getElementById('rdp-kpi-max-mb');
 	var keyPanel = document.getElementById('rdp-key-panel');
@@ -157,20 +167,236 @@
 		}
 	}
 
+	function parseSlugList(value) {
+		if (!value) {
+			return [];
+		}
+		return String(value).split(',').filter(Boolean);
+	}
+
+	function getCheckedPostTypes() {
+		var selected = [];
+		if (!form) {
+			return selected;
+		}
+		form.querySelectorAll('input[name="allowed_post_types[]"]:checked').forEach(function (input) {
+			selected.push(input.value);
+		});
+		return selected;
+	}
+
+	function selectedPostType() {
+		if (!postTypeSelect) {
+			return 'post';
+		}
+		return postTypeSelect.value || 'post';
+	}
+
+	function syncDefaultPostTypeOptions(allowedTypes, preferredDefault) {
+		if (!postTypeSelect) {
+			return;
+		}
+		var list = Array.isArray(allowedTypes) ? allowedTypes : getCheckedPostTypes();
+		var target = preferredDefault || postTypeSelect.value || '';
+		postTypeSelect.textContent = '';
+		list.forEach(function (slug) {
+			var meta = postTypesMeta && postTypesMeta[slug] ? postTypesMeta[slug] : null;
+			var label = meta && meta.label ? meta.label : slug;
+			var opt = document.createElement('option');
+			opt.value = slug;
+			opt.textContent = label + ' (' + slug + ')';
+			postTypeSelect.appendChild(opt);
+		});
+		if (list.indexOf(target) !== -1) {
+			postTypeSelect.value = target;
+		} else if (list.length) {
+			postTypeSelect.value = list[0];
+		}
+		postTypeSelect.disabled = !list.length;
+	}
+
 	function syncAuthorWarning() {
 		if (!authorSelect) {
 			return;
 		}
 		var opt = authorSelect.options[authorSelect.selectedIndex];
+		var allowedTypes = getCheckedPostTypes();
 		if (authorWarn) {
 			var isAdmin = opt && opt.dataset.isAdmin === '1';
 			authorWarn.hidden = !isAdmin;
 		}
+		if (authorEditWarn) {
+			var missingEdit = [];
+			if (opt && allowedTypes.length && typeof opt.dataset.editTypes === 'string') {
+				var editList = parseSlugList(opt.dataset.editTypes);
+				allowedTypes.forEach(function (pt) {
+					if (editList.indexOf(pt) === -1) {
+						missingEdit.push(pt);
+					}
+				});
+			}
+			authorEditWarn.hidden = !missingEdit.length;
+			if (missingEdit.length && authorEditWarnText) {
+				var editTpl = i18n.authorEditWarnFormat || 'This user lacks permission to edit/create items for: %s.';
+				authorEditWarnText.textContent = editTpl.replace('%s', missingEdit.join(', '));
+			}
+		}
 		if (authorPublishWarn) {
 			var mode = postModeSelect ? postModeSelect.value : 'draft';
-			var canPublish = opt && opt.dataset.canPublish === '1';
-			authorPublishWarn.hidden = !(mode !== 'draft' && !canPublish);
+			var missingPub = [];
+			if (opt && mode !== 'draft') {
+				if (allowedTypes.length && typeof opt.dataset.publishTypes === 'string') {
+					var pubList = parseSlugList(opt.dataset.publishTypes);
+					allowedTypes.forEach(function (pt) {
+						if (pubList.indexOf(pt) === -1) {
+							missingPub.push(pt);
+						}
+					});
+				} else if (opt.dataset.canPublish !== '1') {
+					missingPub.push(selectedPostType());
+				}
+			}
+			authorPublishWarn.hidden = !(mode !== 'draft' && missingPub.length);
+			if (missingPub.length && authorPublishWarnText) {
+				var pubTpl = i18n.authorPubWarnFormat || 'This user lacks permission to publish/schedule items in Schedule-Only or Draft & Schedule mode for: %s.';
+				authorPublishWarnText.textContent = pubTpl.replace('%s', missingPub.join(', '));
+			}
 		}
+	}
+
+	function getCheckedTaxonomySlugs() {
+		var selected = [];
+		if (!form) {
+			return selected;
+		}
+		form.querySelectorAll('input[name="allowed_taxonomies[]"]:checked').forEach(function (input) {
+			selected.push(input.value);
+		});
+		return selected;
+	}
+
+	function formatTermCount(count) {
+		var tpl = count === 1 ? (i18n.termSingular || '%d term') : (i18n.termPlural || '%d terms');
+		return tpl.replace('%d', String(count));
+	}
+
+	function renderTaxonomiesForPostTypes(postTypes, checkedSlugs) {
+		var types = Array.isArray(postTypes) ? postTypes : (postTypes ? [postTypes] : []);
+		var catCount = 0;
+		var tagCount = 0;
+		var merged = {};
+		var taxTypesMap = {};
+
+		types.forEach(function (pt) {
+			var meta = postTypesMeta && postTypesMeta[pt] ? postTypesMeta[pt] : null;
+			if (!meta) {
+				return;
+			}
+			if (meta.supports_categories) {
+				catCount += 1;
+			}
+			if (meta.supports_tags) {
+				tagCount += 1;
+			}
+			if (Array.isArray(meta.taxonomies)) {
+				meta.taxonomies.forEach(function (tax) {
+					var slug = String(tax.slug || '');
+					if (!slug) {
+						return;
+					}
+					if (!merged[slug]) {
+						merged[slug] = tax;
+						taxTypesMap[slug] = [];
+					}
+					if (taxTypesMap[slug].indexOf(pt) === -1) {
+						taxTypesMap[slug].push(pt);
+					}
+				});
+			}
+		});
+
+		if (taxonomyDesc) {
+			var total = types.length;
+			if (total > 0 && catCount === 0 && tagCount === 0) {
+				taxonomyDesc.textContent = i18n.taxDescNoCatTags || taxonomyDesc.textContent;
+			} else if (total > 0 && catCount === 0 && tagCount === total) {
+				taxonomyDesc.textContent = i18n.taxDescNoCat || taxonomyDesc.textContent;
+			} else if (total > 0 && tagCount === 0 && catCount === total) {
+				taxonomyDesc.textContent = i18n.taxDescNoTags || taxonomyDesc.textContent;
+			} else if (total > 0 && catCount === total && tagCount === total) {
+				taxonomyDesc.textContent = i18n.taxDescDefault || taxonomyDesc.textContent;
+			} else if (total > 0) {
+				taxonomyDesc.textContent = i18n.taxDescMixed || taxonomyDesc.textContent;
+			}
+		}
+		if (!taxonomyBox) {
+			return;
+		}
+		var slugs = Object.keys(merged).sort();
+		var checked = Array.isArray(checkedSlugs) ? checkedSlugs : getCheckedTaxonomySlugs();
+
+		taxonomyBox.textContent = '';
+		if (!slugs.length) {
+			var emptyP = document.createElement('p');
+			emptyP.className = 'rdp-taxonomy-empty';
+			emptyP.textContent = i18n.noCustomTaxonomies || 'No additional taxonomies are registered for the selected post type(s) on this site.';
+			taxonomyBox.appendChild(emptyP);
+			return;
+		}
+
+		var listWrap = document.createElement('div');
+		listWrap.className = 'rdp-taxonomy-list';
+
+		slugs.forEach(function (slug) {
+			var tax = merged[slug];
+			var labelText = String(tax.label || slug);
+			var termCount = typeof tax.term_count === 'number' ? tax.term_count : parseInt(tax.term_count, 10) || 0;
+			var inputId = 'rdp-tax-' + slug.replace(/[^a-zA-Z0-9_-]/g, '');
+
+			var item = document.createElement('label');
+			item.className = 'rdp-taxonomy-item';
+			item.htmlFor = inputId;
+
+			var checkbox = document.createElement('input');
+			checkbox.id = inputId;
+			checkbox.type = 'checkbox';
+			checkbox.name = 'allowed_taxonomies[]';
+			checkbox.value = slug;
+			checkbox.checked = checked.indexOf(slug) !== -1;
+
+			var metaWrap = document.createElement('span');
+			metaWrap.className = 'rdp-taxonomy-meta';
+
+			var nameEl = document.createElement('span');
+			nameEl.className = 'rdp-taxonomy-name';
+			nameEl.textContent = labelText;
+
+			var subEl = document.createElement('span');
+			subEl.className = 'rdp-taxonomy-sub';
+
+			var codeSlug = document.createElement('code');
+			codeSlug.textContent = slug;
+
+			var codeParam = document.createElement('code');
+			codeParam.textContent = slug + '_slugs';
+
+			subEl.appendChild(codeSlug);
+			subEl.appendChild(document.createTextNode(' \u00B7 '));
+			subEl.appendChild(codeParam);
+			subEl.appendChild(document.createTextNode(' \u00B7 ' + formatTermCount(termCount)));
+			if (types.length > 1 && taxTypesMap[slug] && taxTypesMap[slug].length) {
+				subEl.appendChild(document.createTextNode(' \u00B7 ' + taxTypesMap[slug].join(', ')));
+			}
+
+			metaWrap.appendChild(nameEl);
+			metaWrap.appendChild(subEl);
+
+			item.appendChild(checkbox);
+			item.appendChild(metaWrap);
+			listWrap.appendChild(item);
+		});
+
+		taxonomyBox.appendChild(listWrap);
 	}
 
 	function updateNextSlotPreview(nextDate, timeVal) {
@@ -279,6 +505,20 @@
 		if (enabledInput && typeof data.enabled === 'boolean') {
 			enabledInput.checked = data.enabled;
 		}
+		if (kpiPostType && (data.post_types_kpi_label || data.post_type)) {
+			kpiPostType.textContent = data.post_types_kpi_label || data.post_type_label || data.post_type;
+		}
+		if (form && Array.isArray(data.allowed_post_types)) {
+			form.querySelectorAll('input[name="allowed_post_types[]"]').forEach(function (input) {
+				input.checked = data.allowed_post_types.indexOf(input.value) !== -1;
+			});
+			syncDefaultPostTypeOptions(data.allowed_post_types, data.post_type || '');
+		} else if (postTypeSelect && data.post_type) {
+			postTypeSelect.value = data.post_type;
+		}
+		if (postTypeMissingWarn && typeof data.post_type_available === 'boolean') {
+			postTypeMissingWarn.hidden = data.post_type_available;
+		}
 		if (kpiMode && data.post_mode) {
 			kpiMode.textContent = data.mode_label || modeLabelFor(data.post_mode);
 		}
@@ -307,11 +547,18 @@
 		if (scheduleResetInput) {
 			scheduleResetInput.checked = false;
 		}
-		if (form && Array.isArray(data.allowed_taxonomies)) {
-			var taxInputs = form.querySelectorAll('input[name="allowed_taxonomies[]"]');
-			taxInputs.forEach(function (input) {
-				input.checked = data.allowed_taxonomies.indexOf(input.value) !== -1;
-			});
+		if (Array.isArray(data.allowed_taxonomies)) {
+			var taxTypes = Array.isArray(data.allowed_post_types) && data.allowed_post_types.length
+				? data.allowed_post_types
+				: (data.post_type ? [data.post_type] : getCheckedPostTypes());
+			if (taxTypes.length && postTypesMeta) {
+				renderTaxonomiesForPostTypes(taxTypes, data.allowed_taxonomies);
+			} else if (form) {
+				var taxInputs = form.querySelectorAll('input[name="allowed_taxonomies[]"]');
+				taxInputs.forEach(function (input) {
+					input.checked = data.allowed_taxonomies.indexOf(input.value) !== -1;
+				});
+			}
 		}
 		syncAuthorWarning();
 		syncScheduleFields();
@@ -527,6 +774,24 @@
 		syncAuthorWarning();
 	}
 
+	if (postTypeBox) {
+		postTypeBox.addEventListener('change', function (e) {
+			if (!e.target || e.target.name !== 'allowed_post_types[]') {
+				return;
+			}
+			var checkedTypes = getCheckedPostTypes();
+			syncDefaultPostTypeOptions(checkedTypes);
+			renderTaxonomiesForPostTypes(checkedTypes);
+			syncAuthorWarning();
+		});
+	}
+
+	if (postTypeSelect) {
+		postTypeSelect.addEventListener('change', function () {
+			syncAuthorWarning();
+		});
+	}
+
 	if (postModeSelect) {
 		postModeSelect.addEventListener('change', function () {
 			syncAuthorWarning();
@@ -563,25 +828,30 @@
 		form.addEventListener('submit', function (e) {
 			e.preventDefault();
 			var orig = saveBtn ? saveBtn.innerHTML : '';
-			var selectedTaxonomies = [];
-			form.querySelectorAll('input[name="allowed_taxonomies[]"]:checked').forEach(function (input) {
-				selectedTaxonomies.push(input.value);
-			});
-			setBtnLoading(saveBtn, true, i18n.saving || 'Saving...');
-
-			postAjax('rdp_save_settings', {
+			var selectedPostTypes = getCheckedPostTypes();
+			if (!selectedPostTypes.length) {
+				showError(i18n.needOnePostType || 'Select at least one post type before saving.');
+				return;
+			}
+			var selectedTaxonomies = getCheckedTaxonomySlugs();
+			var payload = {
 				enabled: enabledInput && enabledInput.checked ? '1' : '0',
 				author_id: authorSelect ? authorSelect.value : '0',
 				max_image_mb: maxImageInput ? maxImageInput.value : '5',
 				hourly_limit: hourlyLimitInput ? hourlyLimitInput.value : '120',
 				post_mode: postModeSelect ? postModeSelect.value : 'draft',
+				post_type: postTypeSelect && postTypeSelect.value ? postTypeSelect.value : selectedPostTypes[0],
+				'allowed_post_types[]': selectedPostTypes,
 				schedule_enabled: scheduleEnabledInput && scheduleEnabledInput.checked ? '1' : '0',
 				schedule_start_date: scheduleStartInput ? scheduleStartInput.value : '',
 				schedule_time: scheduleTimeInput ? scheduleTimeInput.value : '09:00',
 				schedule_interval_days: scheduleIntervalInput ? scheduleIntervalInput.value : '1',
 				schedule_reset_next: scheduleResetInput && scheduleResetInput.checked ? '1' : '0',
 				'allowed_taxonomies[]': selectedTaxonomies
-			}).then(function (data) {
+			};
+			setBtnLoading(saveBtn, true, i18n.saving || 'Saving...');
+
+			postAjax('rdp_save_settings', payload).then(function (data) {
 				updateHeroAndKeyUi(data);
 				showToast('success', data.message || i18n.saved || 'Settings saved.');
 			}).catch(function (err) {
@@ -655,9 +925,15 @@
 	}
 
 	function requestGenerateKey() {
-		return postAjax('rdp_generate_key', {
+		var checkedTypes = getCheckedPostTypes();
+		var params = {
 			author_id: authorSelect ? authorSelect.value : '0'
-		}).then(function (data) {
+		};
+		if (checkedTypes.length) {
+			params['allowed_post_types[]'] = checkedTypes;
+			params.post_type = postTypeSelect && postTypeSelect.value ? postTypeSelect.value : checkedTypes[0];
+		}
+		return postAjax('rdp_generate_key', params).then(function (data) {
 			updateHeroAndKeyUi(data);
 			return data;
 		});
