@@ -21,9 +21,24 @@
 	var authorPublishWarn = document.getElementById('rdp-author-publish-warn');
 	var authorPublishWarnText = document.getElementById('rdp-author-publish-warn-text');
 	var postTypeBox = document.getElementById('rdp-post-type-box');
+	var postTypeCount = document.getElementById('rdp-pt-count');
+	var postTypeSearch = document.getElementById('rdp-pt-search');
+	var postTypeSelectAllBtn = document.getElementById('rdp-pt-select-all');
+	var postTypeOnlyPostBtn = document.getElementById('rdp-pt-only-post');
+	var postTypeFilterEmpty = document.getElementById('rdp-pt-filter-empty');
 	var postTypeSelect = document.getElementById('rdp-post-type');
 	var postTypeMissingWarn = document.getElementById('rdp-post-type-missing-warn');
-	var postModeSelect = document.getElementById('rdp-post-mode');
+	var summaryPostTypes = document.getElementById('rdp-summary-post-types');
+	var summaryStatuses = document.getElementById('rdp-summary-statuses');
+	var summaryPerms = document.getElementById('rdp-summary-perms');
+	var statusBox = document.getElementById('rdp-status-box');
+	var defaultStatusSelect = document.getElementById('rdp-default-status');
+	var publishWarn = document.getElementById('rdp-publish-warn');
+	var allowCreateInput = document.getElementById('rdp-allow-create');
+	var allowEditInput = document.getElementById('rdp-allow-edit');
+	var allowEditPubLabel = document.getElementById('rdp-allow-edit-pub-label');
+	var allowEditPubInput = document.getElementById('rdp-allow-edit-published');
+	var editPublishedWarn = document.getElementById('rdp-edit-published-warn');
 	var taxonomyBox = document.getElementById('rdp-taxonomy-box');
 	var taxonomyDesc = document.getElementById('rdp-taxonomy-desc');
 	var scheduleEnabledInput = document.getElementById('rdp-schedule-enabled');
@@ -215,6 +230,80 @@
 		postTypeSelect.disabled = !list.length;
 	}
 
+	function getCheckedStatuses() {
+		var order = ['draft', 'future', 'publish'];
+		var selected = [];
+		if (!form) {
+			return selected;
+		}
+		form.querySelectorAll('input[name="allowed_statuses[]"]:checked').forEach(function (input) {
+			selected.push(input.value);
+		});
+		return order.filter(function (st) {
+			return selected.indexOf(st) !== -1;
+		});
+	}
+
+	function statusLabelFor(status) {
+		if (status === 'future') {
+			return i18n.statusFutureLabel || 'Schedule';
+		}
+		if (status === 'publish') {
+			return i18n.statusPublishLabel || 'Publish';
+		}
+		return i18n.statusDraftLabel || 'Draft';
+	}
+
+	function requiresPublishCap() {
+		var statuses = getCheckedStatuses();
+		var editPub = allowEditInput && allowEditInput.checked && allowEditPubInput && allowEditPubInput.checked;
+		return editPub || statuses.indexOf('future') !== -1 || statuses.indexOf('publish') !== -1;
+	}
+
+	function syncDefaultStatusOptions(allowedStatuses, preferredDefault) {
+		if (!defaultStatusSelect) {
+			return;
+		}
+		var list = Array.isArray(allowedStatuses) ? allowedStatuses : getCheckedStatuses();
+		var target = preferredDefault || defaultStatusSelect.value || '';
+		defaultStatusSelect.textContent = '';
+		list.forEach(function (slug) {
+			var opt = document.createElement('option');
+			opt.value = slug;
+			opt.textContent = statusLabelFor(slug) + ' (' + slug + ')';
+			defaultStatusSelect.appendChild(opt);
+		});
+		if (list.indexOf(target) !== -1) {
+			defaultStatusSelect.value = target;
+		} else if (list.indexOf('draft') !== -1) {
+			defaultStatusSelect.value = 'draft';
+		} else if (list.length) {
+			defaultStatusSelect.value = list[0];
+		}
+		defaultStatusSelect.disabled = !list.length;
+	}
+
+	function syncPermissionsUi() {
+		var statuses = getCheckedStatuses();
+		var hasPublish = statuses.indexOf('publish') !== -1;
+		if (publishWarn) {
+			publishWarn.hidden = !hasPublish;
+		}
+		var canEdit = allowEditInput ? allowEditInput.checked : true;
+		if (allowEditPubInput) {
+			allowEditPubInput.disabled = !canEdit;
+			if (!canEdit) {
+				allowEditPubInput.checked = false;
+			}
+		}
+		if (allowEditPubLabel) {
+			allowEditPubLabel.classList.toggle('rdp-is-disabled', !canEdit);
+		}
+		if (editPublishedWarn) {
+			editPublishedWarn.hidden = !(canEdit && allowEditPubInput && allowEditPubInput.checked);
+		}
+	}
+
 	function syncAuthorWarning() {
 		if (!authorSelect) {
 			return;
@@ -242,9 +331,9 @@
 			}
 		}
 		if (authorPublishWarn) {
-			var mode = postModeSelect ? postModeSelect.value : 'draft';
+			var needsPub = requiresPublishCap();
 			var missingPub = [];
-			if (opt && mode !== 'draft') {
+			if (opt && needsPub) {
 				if (allowedTypes.length && typeof opt.dataset.publishTypes === 'string') {
 					var pubList = parseSlugList(opt.dataset.publishTypes);
 					allowedTypes.forEach(function (pt) {
@@ -256,9 +345,9 @@
 					missingPub.push(selectedPostType());
 				}
 			}
-			authorPublishWarn.hidden = !(mode !== 'draft' && missingPub.length);
+			authorPublishWarn.hidden = !(needsPub && missingPub.length);
 			if (missingPub.length && authorPublishWarnText) {
-				var pubTpl = i18n.authorPubWarnFormat || 'This user lacks permission to publish/schedule items in Schedule-Only or Draft & Schedule mode for: %s.';
+				var pubTpl = i18n.authorPubWarnFormat || 'This user lacks permission to publish/schedule items for: %s.';
 				authorPublishWarnText.textContent = pubTpl.replace('%s', missingPub.join(', '));
 			}
 		}
@@ -345,7 +434,7 @@
 		}
 
 		var listWrap = document.createElement('div');
-		listWrap.className = 'rdp-taxonomy-list';
+		listWrap.className = 'rdp-taxonomy-list rdp-taxonomy-list--grid';
 
 		slugs.forEach(function (slug) {
 			var tax = merged[slug];
@@ -418,12 +507,13 @@
 			scheduleFields.hidden = !scheduleEnabledInput.checked;
 		}
 		if (schedulePastWarn) {
-			var mode = postModeSelect ? postModeSelect.value : 'draft';
+			var statuses = getCheckedStatuses();
+			var allowsFuture = statuses.indexOf('future') !== -1;
 			var enabled = scheduleEnabledInput && scheduleEnabledInput.checked;
 			var dateVal = scheduleStartInput ? scheduleStartInput.value : '';
 			var timeVal = scheduleTimeInput && scheduleTimeInput.value ? scheduleTimeInput.value : '09:00';
 			var showPast = false;
-			if (enabled && mode !== 'draft' && dateVal) {
+			if (enabled && allowsFuture && dateVal) {
 				var dt = new Date(dateVal + 'T' + timeVal + ':00');
 				if (!isNaN(dt.getTime()) && dt.getTime() <= Date.now() + 120000) {
 					showPast = true;
@@ -482,12 +572,40 @@
 		}
 	}
 
-	function modeLabelFor(mode) {
+	function modeLabelFor(mode, statuses) {
+		var key = Array.isArray(statuses) ? statuses.join(',') : '';
+		if (key === 'draft') {
+			return i18n.modeDraft || 'Draft-Only';
+		}
+		if (key === 'future') {
+			return i18n.modeFuture || 'Schedule-Only';
+		}
+		if (key === 'publish') {
+			return i18n.modePublish || 'Publish-Only';
+		}
+		if (key === 'draft,future') {
+			return i18n.modeBoth || 'Draft & Schedule';
+		}
+		if (key === 'draft,publish') {
+			return i18n.modeDraftPublish || 'Draft & Publish';
+		}
+		if (key === 'future,publish') {
+			return i18n.modeSchedulePublish || 'Schedule & Publish';
+		}
+		if (key === 'draft,future,publish') {
+			return i18n.modeAll || 'Draft, Schedule & Publish';
+		}
 		if (mode === 'future') {
 			return i18n.modeFuture || 'Schedule-Only';
 		}
+		if (mode === 'publish') {
+			return i18n.modePublish || 'Publish-Only';
+		}
 		if (mode === 'both') {
 			return i18n.modeBoth || 'Draft & Schedule';
+		}
+		if (mode === 'all') {
+			return i18n.modeAll || 'Draft, Schedule & Publish';
 		}
 		return i18n.modeDraft || 'Draft-Only';
 	}
@@ -519,12 +637,25 @@
 		if (postTypeMissingWarn && typeof data.post_type_available === 'boolean') {
 			postTypeMissingWarn.hidden = data.post_type_available;
 		}
-		if (kpiMode && data.post_mode) {
-			kpiMode.textContent = data.mode_label || modeLabelFor(data.post_mode);
+		if (kpiMode && (data.mode_label || data.post_mode || Array.isArray(data.allowed_statuses))) {
+			kpiMode.textContent = data.mode_label || modeLabelFor(data.post_mode, data.allowed_statuses);
 		}
-		if (postModeSelect && data.post_mode) {
-			postModeSelect.value = data.post_mode;
+		if (form && Array.isArray(data.allowed_statuses)) {
+			form.querySelectorAll('input[name="allowed_statuses[]"]').forEach(function (input) {
+				input.checked = data.allowed_statuses.indexOf(input.value) !== -1;
+			});
+			syncDefaultStatusOptions(data.allowed_statuses, data.default_status || '');
 		}
+		if (allowCreateInput && typeof data.allow_create === 'boolean') {
+			allowCreateInput.checked = data.allow_create;
+		}
+		if (allowEditInput && typeof data.allow_edit === 'boolean') {
+			allowEditInput.checked = data.allow_edit;
+		}
+		if (allowEditPubInput && typeof data.allow_edit_published === 'boolean') {
+			allowEditPubInput.checked = data.allow_edit_published;
+		}
+		syncPermissionsUi();
 		if (scheduleEnabledInput && typeof data.schedule_enabled === 'boolean') {
 			scheduleEnabledInput.checked = data.schedule_enabled;
 		}
@@ -562,6 +693,7 @@
 		}
 		syncAuthorWarning();
 		syncScheduleFields();
+		syncScopeSummary();
 
 		if (kpiMaxMb && data.max_image_mb) {
 			kpiMaxMb.textContent = String(data.max_image_mb) + ' MB';
@@ -774,30 +906,188 @@
 		syncAuthorWarning();
 	}
 
+	function updatePostTypeCount(count) {
+		if (!postTypeCount) {
+			return;
+		}
+		var tpl = i18n.selectedCountFormat || '%d selected';
+		postTypeCount.textContent = tpl.replace('%d', String(count));
+	}
+
+	function createSummaryPill(text, cls, isDefault) {
+		var pill = document.createElement('span');
+		pill.className = 'rdp-summary-pill' + (cls ? ' ' + cls : '');
+		pill.appendChild(document.createTextNode(text));
+		if (isDefault) {
+			pill.appendChild(document.createTextNode(' '));
+			var sm = document.createElement('small');
+			sm.textContent = '(' + (i18n.defaultTag || 'default') + ')';
+			pill.appendChild(sm);
+		}
+		return pill;
+	}
+
+	function syncScopeSummary() {
+		var allowedTypes = getCheckedPostTypes();
+		var defType = postTypeSelect ? postTypeSelect.value : (allowedTypes[0] || '');
+		updatePostTypeCount(allowedTypes.length);
+
+		if (summaryPostTypes) {
+			summaryPostTypes.textContent = '';
+			if (!allowedTypes.length) {
+				summaryPostTypes.appendChild(createSummaryPill(i18n.permNone || 'None', '', false));
+			} else {
+				allowedTypes.forEach(function (slug) {
+					var meta = postTypesMeta && postTypesMeta[slug] ? postTypesMeta[slug] : null;
+					var label = meta && meta.label ? meta.label : slug;
+					var isDef = slug === defType;
+					summaryPostTypes.appendChild(createSummaryPill(label, isDef ? 'rdp-summary-pill--default' : '', isDef));
+				});
+			}
+		}
+
+		var statuses = getCheckedStatuses();
+		var defStatus = defaultStatusSelect ? defaultStatusSelect.value : (statuses[0] || '');
+		if (summaryStatuses) {
+			summaryStatuses.textContent = '';
+			if (!statuses.length) {
+				summaryStatuses.appendChild(createSummaryPill(i18n.permNone || 'None', '', false));
+			} else {
+				statuses.forEach(function (slug) {
+					var isDef = slug === defStatus;
+					var cls = slug === 'publish' ? 'rdp-summary-pill--warn' : (isDef ? 'rdp-summary-pill--default' : '');
+					summaryStatuses.appendChild(createSummaryPill(statusLabelFor(slug), cls, isDef));
+				});
+			}
+		}
+
+		if (summaryPerms) {
+			summaryPerms.textContent = '';
+			var canCreate = allowCreateInput ? allowCreateInput.checked : true;
+			var canEdit = allowEditInput ? allowEditInput.checked : true;
+			var canEditPub = canEdit && allowEditPubInput && allowEditPubInput.checked;
+			if (canCreate) {
+				summaryPerms.appendChild(createSummaryPill(i18n.permCreate || 'Create', 'rdp-summary-pill--ok', false));
+			}
+			if (canEdit) {
+				summaryPerms.appendChild(createSummaryPill(i18n.permEdit || 'Edit', 'rdp-summary-pill--ok', false));
+			}
+			if (canEditPub) {
+				summaryPerms.appendChild(createSummaryPill(i18n.permEditPublished || 'Edit Live', 'rdp-summary-pill--warn', false));
+			}
+			if (!canCreate && !canEdit) {
+				summaryPerms.appendChild(createSummaryPill(i18n.permNone || 'None', '', false));
+			}
+		}
+	}
+
+	function applyPostTypeFilter() {
+		if (!postTypeBox || !postTypeSearch) {
+			return;
+		}
+		var q = postTypeSearch.value.trim().toLowerCase();
+		var items = postTypeBox.querySelectorAll('.rdp-taxonomy-item');
+		var visible = 0;
+		items.forEach(function (item) {
+			var hay = (item.dataset.search || item.textContent || '').toLowerCase();
+			var match = !q || hay.indexOf(q) !== -1;
+			item.hidden = !match;
+			if (match) {
+				visible += 1;
+			}
+		});
+		if (postTypeFilterEmpty) {
+			postTypeFilterEmpty.hidden = visible > 0;
+		}
+	}
+
+	function handlePostTypesChanged() {
+		var checkedTypes = getCheckedPostTypes();
+		syncDefaultPostTypeOptions(checkedTypes);
+		renderTaxonomiesForPostTypes(checkedTypes);
+		syncAuthorWarning();
+		syncScopeSummary();
+	}
+
 	if (postTypeBox) {
 		postTypeBox.addEventListener('change', function (e) {
 			if (!e.target || e.target.name !== 'allowed_post_types[]') {
 				return;
 			}
-			var checkedTypes = getCheckedPostTypes();
-			syncDefaultPostTypeOptions(checkedTypes);
-			renderTaxonomiesForPostTypes(checkedTypes);
-			syncAuthorWarning();
+			handlePostTypesChanged();
+		});
+	}
+
+	if (postTypeSearch) {
+		postTypeSearch.addEventListener('input', applyPostTypeFilter);
+	}
+
+	if (postTypeSelectAllBtn && postTypeBox) {
+		postTypeSelectAllBtn.addEventListener('click', function () {
+			postTypeBox.querySelectorAll('input[name="allowed_post_types[]"]').forEach(function (input) {
+				if (!input.closest('.rdp-taxonomy-item') || !input.closest('.rdp-taxonomy-item').hidden) {
+					input.checked = true;
+				}
+			});
+			handlePostTypesChanged();
+		});
+	}
+
+	if (postTypeOnlyPostBtn && postTypeBox) {
+		postTypeOnlyPostBtn.addEventListener('click', function () {
+			postTypeBox.querySelectorAll('input[name="allowed_post_types[]"]').forEach(function (input) {
+				input.checked = input.value === 'post';
+			});
+			handlePostTypesChanged();
 		});
 	}
 
 	if (postTypeSelect) {
 		postTypeSelect.addEventListener('change', function () {
 			syncAuthorWarning();
+			syncScopeSummary();
 		});
 	}
 
-	if (postModeSelect) {
-		postModeSelect.addEventListener('change', function () {
+	if (defaultStatusSelect) {
+		defaultStatusSelect.addEventListener('change', syncScopeSummary);
+	}
+
+	if (statusBox) {
+		statusBox.addEventListener('change', function (e) {
+			if (!e.target || e.target.name !== 'allowed_statuses[]') {
+				return;
+			}
+			syncDefaultStatusOptions(getCheckedStatuses());
+			syncPermissionsUi();
 			syncAuthorWarning();
 			syncScheduleFields();
+			syncScopeSummary();
 		});
 	}
+
+	if (allowCreateInput) {
+		allowCreateInput.addEventListener('change', syncScopeSummary);
+	}
+
+	if (allowEditInput) {
+		allowEditInput.addEventListener('change', function () {
+			syncPermissionsUi();
+			syncAuthorWarning();
+			syncScopeSummary();
+		});
+	}
+
+	if (allowEditPubInput) {
+		allowEditPubInput.addEventListener('change', function () {
+			syncPermissionsUi();
+			syncAuthorWarning();
+			syncScopeSummary();
+		});
+	}
+	syncPermissionsUi();
+	syncAuthorWarning();
+	syncScopeSummary();
 
 	if (scheduleEnabledInput) {
 		scheduleEnabledInput.addEventListener('change', syncScheduleFields);
@@ -833,13 +1123,29 @@
 				showError(i18n.needOnePostType || 'Select at least one post type before saving.');
 				return;
 			}
+			var selectedStatuses = getCheckedStatuses();
+			if (!selectedStatuses.length) {
+				showError(i18n.needOneStatus || 'Select at least one allowed post status before saving.');
+				return;
+			}
+			var canCreate = allowCreateInput ? allowCreateInput.checked : true;
+			var canEdit = allowEditInput ? allowEditInput.checked : true;
+			if (!canCreate && !canEdit) {
+				showError(i18n.needOneAction || 'Enable at least Create new items or Edit existing items before saving.');
+				return;
+			}
+			var canEditPub = canEdit && allowEditPubInput && allowEditPubInput.checked;
 			var selectedTaxonomies = getCheckedTaxonomySlugs();
 			var payload = {
 				enabled: enabledInput && enabledInput.checked ? '1' : '0',
 				author_id: authorSelect ? authorSelect.value : '0',
 				max_image_mb: maxImageInput ? maxImageInput.value : '5',
 				hourly_limit: hourlyLimitInput ? hourlyLimitInput.value : '120',
-				post_mode: postModeSelect ? postModeSelect.value : 'draft',
+				'allowed_statuses[]': selectedStatuses,
+				default_status: defaultStatusSelect && defaultStatusSelect.value ? defaultStatusSelect.value : selectedStatuses[0],
+				allow_create: canCreate ? '1' : '0',
+				allow_edit: canEdit ? '1' : '0',
+				allow_edit_published: canEditPub ? '1' : '0',
 				post_type: postTypeSelect && postTypeSelect.value ? postTypeSelect.value : selectedPostTypes[0],
 				'allowed_post_types[]': selectedPostTypes,
 				schedule_enabled: scheduleEnabledInput && scheduleEnabledInput.checked ? '1' : '0',

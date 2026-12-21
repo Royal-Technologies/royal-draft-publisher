@@ -3,8 +3,8 @@
  * Plugin Name:       Royal Draft Publisher
  * Plugin URI:        https://github.com/Royal-Technologies/royal-draft-publisher
  * Update URI:        https://github.com/Royal-Technologies/royal-draft-publisher
- * Description:       Private REST API for creating WordPress draft or scheduled posts and uploading featured images with a scoped API key. No immediate publish or delete endpoint.
- * Version:           26.12.21.1
+ * Description:       Private REST API for creating and editing WordPress posts (draft, scheduled, or published when enabled) and uploading featured images with a scoped API key. No delete endpoint.
+ * Version:           26.12.21.3
  * Author:            Royal Technologies
  * Author URI:        https://www.royaltechbd.com/
  * License:           GPL-2.0-or-later
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'RDP_VERSION', '26.12.21.1' );
+define( 'RDP_VERSION', '26.12.21.3' );
 define( 'RDP_FILE', __FILE__ );
 define( 'RDP_OPTION', 'rdp_settings' );
 define( 'RDP_LOG_OPTION', 'rdp_log' );
@@ -88,6 +88,11 @@ final class Royal_Draft_Publisher {
 			'post_type'              => 'post',
 			'allowed_post_types'     => null,
 			'post_mode'              => 'draft',
+			'allowed_statuses'       => null,
+			'default_status'         => '',
+			'allow_create'           => true,
+			'allow_edit'             => true,
+			'allow_edit_published'   => false,
 			'schedule_enabled'       => false,
 			'schedule_start_date'    => '',
 			'schedule_time'          => '09:00',
@@ -98,7 +103,95 @@ final class Royal_Draft_Publisher {
 	}
 
 	private static function sanitize_post_mode( $mode ) {
-		return in_array( $mode, array( 'draft', 'future', 'both' ), true ) ? $mode : 'draft';
+		return in_array( $mode, array( 'draft', 'future', 'both', 'publish', 'all', 'custom' ), true ) ? $mode : 'draft';
+	}
+
+	private static function supported_post_statuses() {
+		return array( 'draft', 'future', 'publish' );
+	}
+
+	private static function status_label( $status ) {
+		if ( 'future' === $status ) {
+			return __( 'Schedule', 'royal-draft-publisher' );
+		}
+		if ( 'publish' === $status ) {
+			return __( 'Publish', 'royal-draft-publisher' );
+		}
+		return __( 'Draft', 'royal-draft-publisher' );
+	}
+
+	private static function sanitize_allowed_statuses( $raw ) {
+		if ( ! is_array( $raw ) ) {
+			return array();
+		}
+		$supported = self::supported_post_statuses();
+		$out       = array();
+		foreach ( $raw as $status ) {
+			if ( ! is_scalar( $status ) ) {
+				continue;
+			}
+			$status = sanitize_key( (string) $status );
+			if ( in_array( $status, $supported, true ) ) {
+				$out[] = $status;
+			}
+		}
+		// Keep canonical order: draft, future, publish.
+		return array_values( array_intersect( $supported, array_unique( $out ) ) );
+	}
+
+	private static function active_allowed_statuses( $settings ) {
+		if ( isset( $settings['allowed_statuses'] ) && is_array( $settings['allowed_statuses'] ) ) {
+			$sanitized = self::sanitize_allowed_statuses( $settings['allowed_statuses'] );
+			if ( ! empty( $sanitized ) ) {
+				return $sanitized;
+			}
+		}
+		return self::allowed_post_statuses( isset( $settings['post_mode'] ) ? $settings['post_mode'] : 'draft' );
+	}
+
+	private static function default_post_status( $settings ) {
+		$allowed = self::active_allowed_statuses( $settings );
+		$saved   = isset( $settings['default_status'] ) && is_scalar( $settings['default_status'] )
+			? sanitize_key( (string) $settings['default_status'] )
+			: '';
+		if ( '' !== $saved && in_array( $saved, $allowed, true ) ) {
+			return $saved;
+		}
+		if ( in_array( 'draft', $allowed, true ) ) {
+			return 'draft';
+		}
+		return ! empty( $allowed ) ? $allowed[0] : 'draft';
+	}
+
+	private static function derive_post_mode( $allowed_statuses ) {
+		$allowed = self::sanitize_allowed_statuses( $allowed_statuses );
+		if ( array( 'draft' ) === $allowed ) {
+			return 'draft';
+		}
+		if ( array( 'future' ) === $allowed ) {
+			return 'future';
+		}
+		if ( array( 'draft', 'future' ) === $allowed ) {
+			return 'both';
+		}
+		if ( array( 'publish' ) === $allowed ) {
+			return 'publish';
+		}
+		if ( array( 'draft', 'future', 'publish' ) === $allowed ) {
+			return 'all';
+		}
+		return 'custom';
+	}
+
+	private static function requires_publish_capability( $settings_or_statuses, $allow_edit_published = null ) {
+		if ( is_array( $settings_or_statuses ) && array_key_exists( 'post_mode', $settings_or_statuses ) ) {
+			$statuses = self::active_allowed_statuses( $settings_or_statuses );
+			$edit_pub = ! empty( $settings_or_statuses['allow_edit_published'] );
+		} else {
+			$statuses = self::sanitize_allowed_statuses( is_array( $settings_or_statuses ) ? $settings_or_statuses : array() );
+			$edit_pub = (bool) $allow_edit_published;
+		}
+		return $edit_pub || in_array( 'future', $statuses, true ) || in_array( 'publish', $statuses, true );
 	}
 
 	private static function excluded_post_types() {
@@ -306,19 +399,46 @@ final class Royal_Draft_Publisher {
 		return array_key_exists( $post_type, self::available_post_types() );
 	}
 
+	private static function english_label_from_slug( $slug ) {
+		return ucwords( trim( str_replace( array( '-', '_' ), ' ', (string) $slug ) ) );
+	}
+
 	private static function post_type_label( $post_type ) {
 		$post_type = self::sanitize_post_type( $post_type );
-		$types     = self::available_post_types();
+		if ( 'post' === $post_type ) {
+			return __( 'Post', 'royal-draft-publisher' );
+		}
+		if ( 'page' === $post_type ) {
+			return __( 'Page', 'royal-draft-publisher' );
+		}
+		$types = self::available_post_types();
 		if ( isset( $types[ $post_type ] ) ) {
 			$pto = $types[ $post_type ];
-			if ( isset( $pto->labels->singular_name ) && is_string( $pto->labels->singular_name ) && '' !== $pto->labels->singular_name ) {
-				return $pto->labels->singular_name;
-			}
-			if ( isset( $pto->labels->name ) && is_string( $pto->labels->name ) && '' !== $pto->labels->name ) {
-				return $pto->labels->name;
+			foreach ( array( 'singular_name', 'name' ) as $prop ) {
+				if ( isset( $pto->labels->$prop ) && is_string( $pto->labels->$prop ) && '' !== trim( $pto->labels->$prop ) ) {
+					$label = trim( $pto->labels->$prop );
+					// Avoid leaking another plugin's or WordPress core's Bengali translation into the default English UI.
+					if ( 1 !== preg_match( '/[\x{0980}-\x{09FF}]/u', $label ) ) {
+						return $label;
+					}
+				}
 			}
 		}
-		return $post_type;
+		return self::english_label_from_slug( $post_type );
+	}
+
+	private static function taxonomy_label( $tax_slug, $tax_obj ) {
+		$tax_slug = sanitize_key( (string) $tax_slug );
+		if ( 'language' === $tax_slug ) {
+			return __( 'Languages', 'royal-draft-publisher' );
+		}
+		if ( is_object( $tax_obj ) && isset( $tax_obj->labels->name ) && is_string( $tax_obj->labels->name ) && '' !== trim( $tax_obj->labels->name ) ) {
+			$label = trim( $tax_obj->labels->name );
+			if ( 1 !== preg_match( '/[\x{0980}-\x{09FF}]/u', $label ) ) {
+				return $label;
+			}
+		}
+		return self::english_label_from_slug( $tax_slug );
 	}
 
 	private static function post_type_caps( $post_type ) {
@@ -357,9 +477,7 @@ final class Royal_Draft_Publisher {
 	private static function post_type_taxonomies_data( $post_type ) {
 		$items = array();
 		foreach ( self::available_custom_taxonomies( $post_type ) as $tax_slug => $tax_obj ) {
-			$tax_label = ( isset( $tax_obj->labels->name ) && is_string( $tax_obj->labels->name ) && '' !== $tax_obj->labels->name )
-				? $tax_obj->labels->name
-				: $tax_slug;
+			$tax_label  = self::taxonomy_label( $tax_slug, $tax_obj );
 			$term_count = wp_count_terms( array( 'taxonomy' => $tax_slug, 'hide_empty' => false ) );
 			$term_count = is_wp_error( $term_count ) ? 0 : (int) $term_count;
 			$items[]    = array(
@@ -401,18 +519,43 @@ final class Royal_Draft_Publisher {
 		if ( 'both' === $post_mode ) {
 			return array( 'draft', 'future' );
 		}
+		if ( 'publish' === $post_mode ) {
+			return array( 'publish' );
+		}
+		if ( 'all' === $post_mode ) {
+			return array( 'draft', 'future', 'publish' );
+		}
 		return array( 'draft' );
 	}
 
-	private static function mode_label( $post_mode ) {
-		$post_mode = self::sanitize_post_mode( $post_mode );
-		if ( 'future' === $post_mode ) {
+	private static function mode_label( $post_mode, $allowed_statuses = null ) {
+		if ( is_array( $allowed_statuses ) && ! empty( $allowed_statuses ) ) {
+			$statuses = self::sanitize_allowed_statuses( $allowed_statuses );
+		} else {
+			$statuses = self::allowed_post_statuses( $post_mode );
+		}
+		if ( array( 'draft' ) === $statuses ) {
+			return __( 'Draft-Only', 'royal-draft-publisher' );
+		}
+		if ( array( 'future' ) === $statuses ) {
 			return __( 'Schedule-Only', 'royal-draft-publisher' );
 		}
-		if ( 'both' === $post_mode ) {
+		if ( array( 'publish' ) === $statuses ) {
+			return __( 'Publish-Only', 'royal-draft-publisher' );
+		}
+		if ( array( 'draft', 'future' ) === $statuses ) {
 			return __( 'Draft & Schedule', 'royal-draft-publisher' );
 		}
-		return __( 'Draft-Only', 'royal-draft-publisher' );
+		if ( array( 'draft', 'publish' ) === $statuses ) {
+			return __( 'Draft & Publish', 'royal-draft-publisher' );
+		}
+		if ( array( 'future', 'publish' ) === $statuses ) {
+			return __( 'Schedule & Publish', 'royal-draft-publisher' );
+		}
+		if ( array( 'draft', 'future', 'publish' ) === $statuses ) {
+			return __( 'Draft, Schedule & Publish', 'royal-draft-publisher' );
+		}
+		return __( 'Custom Statuses', 'royal-draft-publisher' );
 	}
 
 	private static function settings() {
@@ -451,8 +594,10 @@ final class Royal_Draft_Publisher {
 			'limitreset'   => __( 'Hourly API request counter reset to 0.', 'royal-draft-publisher' ),
 			'nokey'        => __( 'Generate an API key first before resetting the hourly counter.', 'royal-draft-publisher' ),
 			'badposttype'  => __( 'Select at least one valid post type registered on this site.', 'royal-draft-publisher' ),
+			'badstatus'    => __( 'Select at least one allowed post status (Draft, Schedule, or Publish).', 'royal-draft-publisher' ),
+			'nopermission' => __( 'Enable at least one API action (Create new items or Edit existing items).', 'royal-draft-publisher' ),
 			'noauthor'     => __( 'Choose a valid author user with permission to edit all selected post types.', 'royal-draft-publisher' ),
-			'nopublishcap' => __( 'The selected author must have permission to publish/schedule all selected post types for Schedule-Only or Both mode.', 'royal-draft-publisher' ),
+			'nopublishcap' => __( 'The selected author must have permission to publish/schedule all selected post types when Schedule, Publish, or Edit Published is enabled.', 'royal-draft-publisher' ),
 			'badschedule'  => __( 'Enter a valid first schedule date (YYYY-MM-DD) and time when schedule date automation is enabled.', 'royal-draft-publisher' ),
 		);
 		return isset( $notices[ $code ] ) ? $notices[ $code ] : '';
@@ -562,7 +707,16 @@ final class Royal_Draft_Publisher {
 					'cancel'               => __( 'Cancel', 'royal-draft-publisher' ),
 					'modeDraft'            => __( 'Draft-Only', 'royal-draft-publisher' ),
 					'modeFuture'           => __( 'Schedule-Only', 'royal-draft-publisher' ),
+					'modePublish'          => __( 'Publish-Only', 'royal-draft-publisher' ),
 					'modeBoth'             => __( 'Draft & Schedule', 'royal-draft-publisher' ),
+					'modeDraftPublish'     => __( 'Draft & Publish', 'royal-draft-publisher' ),
+					'modeSchedulePublish'  => __( 'Schedule & Publish', 'royal-draft-publisher' ),
+					'modeAll'              => __( 'Draft, Schedule & Publish', 'royal-draft-publisher' ),
+					'statusDraftLabel'     => __( 'Draft', 'royal-draft-publisher' ),
+					'statusFutureLabel'    => __( 'Schedule', 'royal-draft-publisher' ),
+					'statusPublishLabel'   => __( 'Publish', 'royal-draft-publisher' ),
+					'needOneStatus'        => __( 'Select at least one allowed post status before saving.', 'royal-draft-publisher' ),
+					'needOneAction'        => __( 'Enable at least Create new items or Edit existing items before saving.', 'royal-draft-publisher' ),
 					'nextSlotPrefix'       => __( 'Next post will get:', 'royal-draft-publisher' ),
 					'noScheduleDate'       => __( 'Set a first schedule date to preview the next slot.', 'royal-draft-publisher' ),
 					'pastScheduleWarn'     => __( 'The selected date and time is in the past. Scheduled posts require a date at least 2 minutes in the future.', 'royal-draft-publisher' ),
@@ -571,8 +725,15 @@ final class Royal_Draft_Publisher {
 					'termPlural'           => __( '%d terms', 'royal-draft-publisher' ),
 					'needOnePostType'      => __( 'Select at least one post type before saving.', 'royal-draft-publisher' ),
 					'authorEditWarnFormat' => __( 'This user lacks permission to edit/create items for: %s.', 'royal-draft-publisher' ),
-					'authorPubWarnFormat'  => __( 'This user lacks permission to publish/schedule items in Schedule-Only or Draft & Schedule mode for: %s.', 'royal-draft-publisher' ),
+					'authorPubWarnFormat'  => __( 'This user lacks permission to publish/schedule items for: %s.', 'royal-draft-publisher' ),
 					'kpiMultiFormat'       => __( '%1$s +%2$d', 'royal-draft-publisher' ),
+					'selectedCountFormat'  => __( '%d selected', 'royal-draft-publisher' ),
+					'noMatchPostTypes'     => __( 'No post types match your filter.', 'royal-draft-publisher' ),
+					'permCreate'           => __( 'Create', 'royal-draft-publisher' ),
+					'permEdit'             => __( 'Edit', 'royal-draft-publisher' ),
+					'permEditPublished'    => __( 'Edit Live', 'royal-draft-publisher' ),
+					'permNone'             => __( 'None', 'royal-draft-publisher' ),
+					'defaultTag'           => __( 'default', 'royal-draft-publisher' ),
 					'taxDescDefault'       => __( 'Checked taxonomies can be set or replaced via the API using existing term slugs only (via "<taxonomy>_slugs" or "taxonomies"). New terms are never auto-created. Categories and tags remain separately managed.', 'royal-draft-publisher' ),
 					'taxDescNoCatTags'     => __( 'Checked taxonomies can be set or replaced via the API using existing term slugs only (via "<taxonomy>_slugs" or "taxonomies"). New terms are never auto-created. Built-in categories and tags are not registered for the selected post type(s), so they are optional.', 'royal-draft-publisher' ),
 					'taxDescNoCat'         => __( 'Checked taxonomies can be set or replaced via the API using existing term slugs only (via "<taxonomy>_slugs" or "taxonomies"). New terms are never auto-created. Built-in categories are not registered for the selected post type(s), so category_slugs is optional.', 'royal-draft-publisher' ),
@@ -600,11 +761,16 @@ final class Royal_Draft_Publisher {
 	}
 
 	private static function ui_state_payload( $settings, $extra = array() ) {
-		$allowed_post_types = self::active_allowed_post_types( $settings );
-		$default_post_type  = self::default_post_type( $settings );
-		$unavailable_types  = self::unavailable_saved_post_types( $settings );
-		$post_mode          = self::sanitize_post_mode( $settings['post_mode'] );
-		$rate_limit         = self::rate_limit_status( $settings );
+		$allowed_post_types   = self::active_allowed_post_types( $settings );
+		$default_post_type    = self::default_post_type( $settings );
+		$unavailable_types    = self::unavailable_saved_post_types( $settings );
+		$allowed_statuses     = self::active_allowed_statuses( $settings );
+		$default_status       = self::default_post_status( $settings );
+		$post_mode            = self::derive_post_mode( $allowed_statuses );
+		$allow_create         = ! empty( $settings['allow_create'] );
+		$allow_edit           = ! empty( $settings['allow_edit'] );
+		$allow_edit_published = $allow_edit && ! empty( $settings['allow_edit_published'] );
+		$rate_limit           = self::rate_limit_status( $settings );
 		return array_merge(
 			array(
 				'enabled'                => ! empty( $settings['enabled'] ),
@@ -626,7 +792,12 @@ final class Royal_Draft_Publisher {
 				'supports_categories'    => self::post_type_supports_taxonomy( $default_post_type, 'category' ),
 				'supports_tags'          => self::post_type_supports_taxonomy( $default_post_type, 'post_tag' ),
 				'post_mode'              => $post_mode,
-				'mode_label'             => self::mode_label( $post_mode ),
+				'allowed_statuses'       => $allowed_statuses,
+				'default_status'         => $default_status,
+				'allow_create'           => $allow_create,
+				'allow_edit'             => $allow_edit,
+				'allow_edit_published'   => $allow_edit_published,
+				'mode_label'             => self::mode_label( $post_mode, $allowed_statuses ),
 				'schedule_enabled'       => ! empty( $settings['schedule_enabled'] ),
 				'schedule_start_date'    => (string) $settings['schedule_start_date'],
 				'schedule_time'          => (string) $settings['schedule_time'],
@@ -695,18 +866,23 @@ final class Royal_Draft_Publisher {
 				}
 			)
 		);
-		$log               = self::log_entries();
-		$has_key           = ! empty( $settings['key_hash'] );
-		$is_active         = ! empty( $settings['enabled'] ) && $has_key;
-		$api_base          = rest_url( RDP_NAMESPACE );
-		$post_mode         = self::sanitize_post_mode( $settings['post_mode'] );
-		$rate_limit        = self::rate_limit_status( $settings );
-		$schedule_enabled  = ! empty( $settings['schedule_enabled'] );
-		$next_date         = '' !== (string) $settings['schedule_next_date'] ? (string) $settings['schedule_next_date'] : (string) $settings['schedule_start_date'];
-		$tax_target_types  = ! empty( $allowed_post_types ) ? $allowed_post_types : array( $default_post_type );
-		$custom_taxonomies = self::available_custom_taxonomies( $tax_target_types );
-		$active_taxonomies = self::active_allowed_taxonomies( $settings, $tax_target_types );
-		$warn_notices      = array( 'badposttype', 'noauthor', 'nopublishcap', 'badschedule', 'nokey' );
+		$log                  = self::log_entries();
+		$has_key              = ! empty( $settings['key_hash'] );
+		$is_active            = ! empty( $settings['enabled'] ) && $has_key;
+		$api_base             = rest_url( RDP_NAMESPACE );
+		$allowed_statuses     = self::active_allowed_statuses( $settings );
+		$default_status       = self::default_post_status( $settings );
+		$post_mode            = self::derive_post_mode( $allowed_statuses );
+		$allow_create         = ! empty( $settings['allow_create'] );
+		$allow_edit           = ! empty( $settings['allow_edit'] );
+		$allow_edit_published = $allow_edit && ! empty( $settings['allow_edit_published'] );
+		$rate_limit           = self::rate_limit_status( $settings );
+		$schedule_enabled     = ! empty( $settings['schedule_enabled'] );
+		$next_date            = '' !== (string) $settings['schedule_next_date'] ? (string) $settings['schedule_next_date'] : (string) $settings['schedule_start_date'];
+		$tax_target_types     = ! empty( $allowed_post_types ) ? $allowed_post_types : array( $default_post_type );
+		$custom_taxonomies    = self::available_custom_taxonomies( $tax_target_types );
+		$active_taxonomies    = self::active_allowed_taxonomies( $settings, $tax_target_types );
+		$warn_notices         = array( 'badposttype', 'badstatus', 'nopermission', 'noauthor', 'nopublishcap', 'badschedule', 'nokey' );
 		?>
 		<div class="wrap rdp-wrap">
 			<div class="rdp-hero">
@@ -726,7 +902,7 @@ final class Royal_Draft_Publisher {
 							</span>
 						</div>
 						<p class="rdp-hero-sub">
-							<?php esc_html_e( 'Private REST API for creating draft or scheduled posts and uploading images. Never publishes immediately or deletes.', 'royal-draft-publisher' ); ?>
+							<?php esc_html_e( 'Private REST API for creating and editing posts (draft, scheduled, or publish when enabled) and uploading images. Never deletes.', 'royal-draft-publisher' ); ?>
 						</p>
 					</div>
 				</div>
@@ -737,7 +913,7 @@ final class Royal_Draft_Publisher {
 					</div>
 					<div class="rdp-kpi">
 						<div class="rdp-kpi-label"><?php esc_html_e( 'Security Mode', 'royal-draft-publisher' ); ?></div>
-						<div id="rdp-kpi-mode" class="rdp-kpi-val"><?php echo esc_html( self::mode_label( $post_mode ) ); ?></div>
+						<div id="rdp-kpi-mode" class="rdp-kpi-val"><?php echo esc_html( self::mode_label( $post_mode, $allowed_statuses ) ); ?></div>
 					</div>
 					<div class="rdp-kpi">
 						<div class="rdp-kpi-label"><?php esc_html_e( 'SEO Plugin', 'royal-draft-publisher' ); ?></div>
@@ -834,14 +1010,34 @@ final class Royal_Draft_Publisher {
 								</div>
 								<div id="rdp-author-publish-warn" class="rdp-admin-warn" hidden>
 									<span>&#9888;</span>
-									<span id="rdp-author-publish-warn-text"><?php esc_html_e( 'This user lacks permission to publish/schedule items for one or more selected post types in Schedule-Only or Draft & Schedule mode.', 'royal-draft-publisher' ); ?></span>
+									<span id="rdp-author-publish-warn-text"><?php esc_html_e( 'This user lacks permission to publish/schedule items for one or more selected post types.', 'royal-draft-publisher' ); ?></span>
 								</div>
 							</div>
 
 							<div class="rdp-field">
-								<label class="rdp-field-label"><?php esc_html_e( 'Allowed post types', 'royal-draft-publisher' ); ?></label>
-								<div id="rdp-post-type-box" class="rdp-taxonomy-box">
-									<div class="rdp-taxonomy-list">
+								<div class="rdp-field-head">
+									<div class="rdp-field-head-left">
+										<label class="rdp-field-label rdp-field-label--flush"><?php esc_html_e( 'Allowed post types', 'royal-draft-publisher' ); ?></label>
+										<span id="rdp-pt-count" class="rdp-count-pill">
+											<?php
+											printf(
+												/* translators: %d: number of selected post types. */
+												esc_html__( '%d selected', 'royal-draft-publisher' ),
+												(int) $selected_count
+											);
+											?>
+										</span>
+									</div>
+									<div class="rdp-field-head-actions">
+										<?php if ( count( $post_types ) > 3 ) : ?>
+											<input id="rdp-pt-search" type="search" class="rdp-mini-search" placeholder="<?php esc_attr_e( 'Filter post types...', 'royal-draft-publisher' ); ?>" aria-label="<?php esc_attr_e( 'Filter post types', 'royal-draft-publisher' ); ?>" />
+										<?php endif; ?>
+										<button id="rdp-pt-select-all" type="button" class="rdp-link-btn"><?php esc_html_e( 'Select all', 'royal-draft-publisher' ); ?></button>
+										<button id="rdp-pt-only-post" type="button" class="rdp-link-btn"><?php esc_html_e( 'Only post', 'royal-draft-publisher' ); ?></button>
+									</div>
+								</div>
+								<div id="rdp-post-type-box" class="rdp-taxonomy-box rdp-taxonomy-box--scroll">
+									<div class="rdp-taxonomy-list rdp-taxonomy-list--grid">
 										<?php foreach ( $post_types as $pt_slug => $pt_obj ) : ?>
 											<?php
 											$pt_label    = self::post_type_label( $pt_slug );
@@ -850,8 +1046,9 @@ final class Royal_Draft_Publisher {
 											$pt_tags     = self::post_type_supports_taxonomy( $pt_slug, 'post_tag' );
 											$pt_checked  = in_array( $pt_slug, $allowed_post_types, true );
 											$pt_input_id = 'rdp-pt-' . sanitize_html_class( $pt_slug );
+											$search_key  = strtolower( $pt_label . ' ' . $pt_slug );
 											?>
-											<label class="rdp-taxonomy-item" for="<?php echo esc_attr( $pt_input_id ); ?>">
+											<label class="rdp-taxonomy-item" for="<?php echo esc_attr( $pt_input_id ); ?>" data-search="<?php echo esc_attr( $search_key ); ?>">
 												<input id="<?php echo esc_attr( $pt_input_id ); ?>" type="checkbox" name="allowed_post_types[]" value="<?php echo esc_attr( $pt_slug ); ?>" <?php checked( $pt_checked ); ?> />
 												<span class="rdp-taxonomy-meta">
 													<span class="rdp-taxonomy-name">
@@ -873,6 +1070,7 @@ final class Royal_Draft_Publisher {
 											</label>
 										<?php endforeach; ?>
 									</div>
+									<p id="rdp-pt-filter-empty" class="rdp-taxonomy-empty" hidden><?php esc_html_e( 'No post types match your filter.', 'royal-draft-publisher' ); ?></p>
 								</div>
 								<p class="rdp-field-desc"><?php esc_html_e( 'Check one or more post types (including Custom Post Types) that the API key may create, check, read, and update.', 'royal-draft-publisher' ); ?></p>
 								<div id="rdp-post-type-missing-warn" class="rdp-admin-warn" <?php echo empty( $unavailable_types ) ? 'hidden' : ''; ?>>
@@ -890,25 +1088,101 @@ final class Royal_Draft_Publisher {
 							</div>
 
 							<div class="rdp-field">
-								<label class="rdp-field-label" for="rdp-post-type"><?php esc_html_e( 'Default post type', 'royal-draft-publisher' ); ?></label>
-								<select id="rdp-post-type" class="rdp-select" name="post_type">
-									<?php foreach ( $allowed_post_types as $pt_slug ) : ?>
-										<option value="<?php echo esc_attr( $pt_slug ); ?>" <?php selected( $default_post_type, $pt_slug ); ?>>
-											<?php echo esc_html( self::post_type_label( $pt_slug ) . ' (' . $pt_slug . ')' ); ?>
-										</option>
-									<?php endforeach; ?>
-								</select>
-								<p class="rdp-field-desc"><?php esc_html_e( 'Used automatically when an API request omits the "post_type" parameter.', 'royal-draft-publisher' ); ?></p>
+								<label class="rdp-field-label"><?php esc_html_e( 'Allowed post statuses', 'royal-draft-publisher' ); ?></label>
+								<div id="rdp-status-box" class="rdp-taxonomy-box">
+									<div class="rdp-taxonomy-list rdp-taxonomy-list--statuses">
+										<label class="rdp-taxonomy-item" for="rdp-status-draft">
+											<input id="rdp-status-draft" type="checkbox" name="allowed_statuses[]" value="draft" <?php checked( in_array( 'draft', $allowed_statuses, true ) ); ?> />
+											<span class="rdp-taxonomy-meta">
+												<span class="rdp-taxonomy-name"><?php esc_html_e( 'Draft', 'royal-draft-publisher' ); ?></span>
+												<span class="rdp-taxonomy-sub"><code>draft</code> &middot; <?php esc_html_e( 'Manual review', 'royal-draft-publisher' ); ?></span>
+											</span>
+										</label>
+										<label class="rdp-taxonomy-item" for="rdp-status-future">
+											<input id="rdp-status-future" type="checkbox" name="allowed_statuses[]" value="future" <?php checked( in_array( 'future', $allowed_statuses, true ) ); ?> />
+											<span class="rdp-taxonomy-meta">
+												<span class="rdp-taxonomy-name"><?php esc_html_e( 'Schedule', 'royal-draft-publisher' ); ?></span>
+												<span class="rdp-taxonomy-sub"><code>future</code> &middot; <?php esc_html_e( 'Future date', 'royal-draft-publisher' ); ?></span>
+											</span>
+										</label>
+										<label class="rdp-taxonomy-item" for="rdp-status-publish">
+											<input id="rdp-status-publish" type="checkbox" name="allowed_statuses[]" value="publish" <?php checked( in_array( 'publish', $allowed_statuses, true ) ); ?> />
+											<span class="rdp-taxonomy-meta">
+												<span class="rdp-taxonomy-name">
+													<?php esc_html_e( 'Publish', 'royal-draft-publisher' ); ?>
+													<span class="rdp-type-badge rdp-type-badge--warn"><?php esc_html_e( 'Live', 'royal-draft-publisher' ); ?></span>
+												</span>
+												<span class="rdp-taxonomy-sub"><code>publish</code> &middot; <?php esc_html_e( 'Opt-in live', 'royal-draft-publisher' ); ?></span>
+											</span>
+										</label>
+									</div>
+								</div>
+								<p class="rdp-field-desc"><?php esc_html_e( 'Check one or more statuses the API is allowed to create or set. Private, pending, and trash/delete statuses are always blocked.', 'royal-draft-publisher' ); ?></p>
+								<div id="rdp-publish-warn" class="rdp-admin-warn" <?php echo in_array( 'publish', $allowed_statuses, true ) ? '' : 'hidden'; ?>>
+									<span>&#9888;</span>
+									<span><?php esc_html_e( 'Immediate publishing is enabled. Authorized API requests can publish live content without manual review. Keep your API key strictly protected.', 'royal-draft-publisher' ); ?></span>
+								</div>
+							</div>
+
+							<div class="rdp-field rdp-field-row">
+								<div>
+									<label class="rdp-field-label" for="rdp-post-type"><?php esc_html_e( 'Default post type', 'royal-draft-publisher' ); ?></label>
+									<select id="rdp-post-type" class="rdp-select" name="post_type">
+										<?php foreach ( $allowed_post_types as $pt_slug ) : ?>
+											<option value="<?php echo esc_attr( $pt_slug ); ?>" <?php selected( $default_post_type, $pt_slug ); ?>>
+												<?php echo esc_html( self::post_type_label( $pt_slug ) . ' (' . $pt_slug . ')' ); ?>
+											</option>
+										<?php endforeach; ?>
+									</select>
+									<p class="rdp-field-desc"><?php esc_html_e( 'Used when "post_type" is omitted in API requests.', 'royal-draft-publisher' ); ?></p>
+								</div>
+								<div>
+									<label class="rdp-field-label" for="rdp-default-status"><?php esc_html_e( 'Default post status', 'royal-draft-publisher' ); ?></label>
+									<select id="rdp-default-status" class="rdp-select" name="default_status">
+										<?php foreach ( $allowed_statuses as $st_slug ) : ?>
+											<option value="<?php echo esc_attr( $st_slug ); ?>" <?php selected( $default_status, $st_slug ); ?>>
+												<?php echo esc_html( self::status_label( $st_slug ) . ' (' . $st_slug . ')' ); ?>
+											</option>
+										<?php endforeach; ?>
+									</select>
+									<p class="rdp-field-desc"><?php esc_html_e( 'Used when "status" is omitted in POST /posts.', 'royal-draft-publisher' ); ?></p>
+								</div>
 							</div>
 
 							<div class="rdp-field">
-								<label class="rdp-field-label" for="rdp-post-mode"><?php esc_html_e( 'Allowed post mode', 'royal-draft-publisher' ); ?></label>
-								<select id="rdp-post-mode" class="rdp-select" name="post_mode">
-									<option value="draft" <?php selected( $post_mode, 'draft' ); ?>><?php esc_html_e( 'Draft only (always stays draft — safest)', 'royal-draft-publisher' ); ?></option>
-									<option value="future" <?php selected( $post_mode, 'future' ); ?>><?php esc_html_e( 'Schedule only (creates scheduled posts with future date)', 'royal-draft-publisher' ); ?></option>
-									<option value="both" <?php selected( $post_mode, 'both' ); ?>><?php esc_html_e( 'Draft & Schedule (allow both via API status)', 'royal-draft-publisher' ); ?></option>
-								</select>
-								<p class="rdp-field-desc"><?php esc_html_e( 'Controls whether the API creates drafts only, scheduled posts (future status, never immediate publish), or both. In Both mode, omitted status defaults to draft.', 'royal-draft-publisher' ); ?></p>
+								<label class="rdp-field-label"><?php esc_html_e( 'API permissions (Create & Edit)', 'royal-draft-publisher' ); ?></label>
+								<div id="rdp-permissions-box" class="rdp-taxonomy-box">
+									<div class="rdp-taxonomy-list">
+										<label class="rdp-taxonomy-item" for="rdp-allow-create">
+											<input id="rdp-allow-create" type="checkbox" name="allow_create" value="1" <?php checked( $allow_create ); ?> />
+											<span class="rdp-taxonomy-meta">
+												<span class="rdp-taxonomy-name"><?php esc_html_e( 'Allow creating new items', 'royal-draft-publisher' ); ?></span>
+												<span class="rdp-taxonomy-sub"><code>POST /posts</code> &middot; <?php esc_html_e( 'Create new items in any allowed status', 'royal-draft-publisher' ); ?></span>
+											</span>
+										</label>
+										<label class="rdp-taxonomy-item" for="rdp-allow-edit">
+											<input id="rdp-allow-edit" type="checkbox" name="allow_edit" value="1" <?php checked( $allow_edit ); ?> />
+											<span class="rdp-taxonomy-meta">
+												<span class="rdp-taxonomy-name"><?php esc_html_e( 'Allow editing existing items', 'royal-draft-publisher' ); ?></span>
+												<span class="rdp-taxonomy-sub"><code>POST /posts/{id}</code> &middot; <?php esc_html_e( 'Update existing items matching allowed statuses', 'royal-draft-publisher' ); ?></span>
+											</span>
+										</label>
+										<label id="rdp-allow-edit-pub-label" class="rdp-taxonomy-item rdp-taxonomy-item--nested <?php echo $allow_edit ? '' : 'rdp-is-disabled'; ?>" for="rdp-allow-edit-published">
+											<input id="rdp-allow-edit-published" type="checkbox" name="allow_edit_published" value="1" <?php checked( $allow_edit_published ); ?> <?php disabled( ! $allow_edit ); ?> />
+											<span class="rdp-taxonomy-meta">
+												<span class="rdp-taxonomy-name">
+													<?php esc_html_e( 'Allow editing already-published items', 'royal-draft-publisher' ); ?>
+													<span class="rdp-type-badge rdp-type-badge--warn"><?php esc_html_e( 'Live', 'royal-draft-publisher' ); ?></span>
+												</span>
+												<span class="rdp-taxonomy-sub"><?php esc_html_e( 'When enabled, POST /posts/{id} can update live published items of enabled post types (delete/trash remains blocked)', 'royal-draft-publisher' ); ?></span>
+											</span>
+										</label>
+									</div>
+								</div>
+								<div id="rdp-edit-published-warn" class="rdp-admin-warn" <?php echo $allow_edit_published ? '' : 'hidden'; ?>>
+									<span>&#9888;</span>
+									<span><?php esc_html_e( 'Editing already-published items is enabled. Authorized API requests can modify live content on this site.', 'royal-draft-publisher' ); ?></span>
+								</div>
 							</div>
 
 							<div class="rdp-field">
@@ -970,16 +1244,14 @@ final class Royal_Draft_Publisher {
 
 							<div class="rdp-field">
 								<label class="rdp-field-label"><?php esc_html_e( 'Allowed custom taxonomies', 'royal-draft-publisher' ); ?></label>
-								<div id="rdp-taxonomy-box" class="rdp-taxonomy-box">
+								<div id="rdp-taxonomy-box" class="rdp-taxonomy-box rdp-taxonomy-box--scroll">
 									<?php if ( empty( $custom_taxonomies ) ) : ?>
 										<p class="rdp-taxonomy-empty"><?php esc_html_e( 'No additional taxonomies are registered for the selected post type(s) on this site.', 'royal-draft-publisher' ); ?></p>
 									<?php else : ?>
-										<div class="rdp-taxonomy-list">
+										<div class="rdp-taxonomy-list rdp-taxonomy-list--grid">
 											<?php foreach ( $custom_taxonomies as $tax_slug => $tax_obj ) : ?>
 												<?php
-												$tax_label = ( isset( $tax_obj->labels->name ) && is_string( $tax_obj->labels->name ) && '' !== $tax_obj->labels->name )
-													? $tax_obj->labels->name
-													: $tax_slug;
+												$tax_label  = self::taxonomy_label( $tax_slug, $tax_obj );
 												$term_count = wp_count_terms( array( 'taxonomy' => $tax_slug, 'hide_empty' => false ) );
 												$term_count = is_wp_error( $term_count ) ? 0 : (int) $term_count;
 												$is_checked = in_array( $tax_slug, $active_taxonomies, true );
@@ -1036,21 +1308,24 @@ final class Royal_Draft_Publisher {
 							</div>
 
 							<div class="rdp-field">
-								<label class="rdp-field-label" for="rdp-max-image"><?php esc_html_e( 'Maximum image size', 'royal-draft-publisher' ); ?></label>
-								<div class="rdp-input-group">
-									<input id="rdp-max-image" type="number" name="max_image_mb" min="1" max="20" step="1" value="<?php echo esc_attr( (int) $settings['max_image_mb'] ); ?>" />
-									<span class="rdp-input-suffix">MB</span>
+								<div class="rdp-field-row">
+									<div>
+										<label class="rdp-field-label" for="rdp-max-image"><?php esc_html_e( 'Maximum image size', 'royal-draft-publisher' ); ?></label>
+										<div class="rdp-input-group">
+											<input id="rdp-max-image" type="number" name="max_image_mb" min="1" max="20" step="1" value="<?php echo esc_attr( (int) $settings['max_image_mb'] ); ?>" />
+											<span class="rdp-input-suffix">MB</span>
+										</div>
+										<p class="rdp-field-desc"><?php esc_html_e( 'JPG, PNG and WebP only (1–20 MB).', 'royal-draft-publisher' ); ?></p>
+									</div>
+									<div>
+										<label class="rdp-field-label" for="rdp-hourly-limit"><?php esc_html_e( 'Hourly request limit', 'royal-draft-publisher' ); ?></label>
+										<div class="rdp-input-group">
+											<input id="rdp-hourly-limit" type="number" name="hourly_limit" min="10" max="5000" step="1" value="<?php echo esc_attr( (int) $rate_limit['limit'] ); ?>" />
+											<span class="rdp-input-suffix"><?php esc_html_e( 'req / hour', 'royal-draft-publisher' ); ?></span>
+										</div>
+										<p class="rdp-field-desc"><?php esc_html_e( 'Per UTC hour for active key (10–5000).', 'royal-draft-publisher' ); ?></p>
+									</div>
 								</div>
-								<p class="rdp-field-desc"><?php esc_html_e( 'Allowed formats: JPG, PNG and WebP only (1–20 MB).', 'royal-draft-publisher' ); ?></p>
-							</div>
-
-							<div class="rdp-field">
-								<label class="rdp-field-label" for="rdp-hourly-limit"><?php esc_html_e( 'Hourly request limit', 'royal-draft-publisher' ); ?></label>
-								<div class="rdp-input-group">
-									<input id="rdp-hourly-limit" type="number" name="hourly_limit" min="10" max="5000" step="1" value="<?php echo esc_attr( (int) $rate_limit['limit'] ); ?>" />
-									<span class="rdp-input-suffix"><?php esc_html_e( 'req / hour', 'royal-draft-publisher' ); ?></span>
-								</div>
-								<p class="rdp-field-desc"><?php esc_html_e( 'Valid requests allowed per UTC hour for the active API key (10–5000, default 120). Failed login attempts remain separately rate-limited per IP.', 'royal-draft-publisher' ); ?></p>
 								<div id="rdp-hourly-limit-warn" class="rdp-admin-warn" <?php echo ( (int) $rate_limit['limit'] > 600 ) ? '' : 'hidden'; ?>>
 									<span>&#9888;</span>
 									<span><?php esc_html_e( 'High hourly limits can increase server CPU and RAM load during bulk image uploads. Keep at 300–600 on shared hosting.', 'royal-draft-publisher' ); ?></span>
@@ -1099,8 +1374,10 @@ final class Royal_Draft_Publisher {
 					</div>
 				</section>
 
-				<!-- API Key & Connection Card -->
-				<section class="rdp-card">
+				<!-- Right Sticky Sidebar -->
+				<div class="rdp-sidebar">
+					<!-- API Key & Connection Card -->
+					<section class="rdp-card">
 					<div class="rdp-card-head">
 						<div class="rdp-card-title-wrap">
 							<div class="rdp-card-icon" aria-hidden="true">
@@ -1180,12 +1457,98 @@ final class Royal_Draft_Publisher {
 									?>
 								</span>
 								<span class="rdp-chip"><?php esc_html_e( 'SHA-256 Key Hash', 'royal-draft-publisher' ); ?></span>
-								<span class="rdp-chip"><?php esc_html_e( 'No Immediate Publish / Delete', 'royal-draft-publisher' ); ?></span>
+								<span class="rdp-chip"><?php esc_html_e( 'No Delete Endpoint', 'royal-draft-publisher' ); ?></span>
 								<span class="rdp-chip"><?php esc_html_e( 'GitHub Auto-Updates', 'royal-draft-publisher' ); ?></span>
 							</div>
 						</div>
 					</div>
-				</section>
+					</section>
+
+					<!-- Active Scope & Endpoint Reference Card -->
+					<section class="rdp-card">
+						<div class="rdp-card-head">
+							<div class="rdp-card-title-wrap">
+								<div class="rdp-card-icon" aria-hidden="true">
+									<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+										<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+									</svg>
+								</div>
+								<div>
+									<h2><?php esc_html_e( 'Active Scope & Routes', 'royal-draft-publisher' ); ?></h2>
+									<p class="rdp-card-sub"><?php esc_html_e( 'Live summary of what this API key can access.', 'royal-draft-publisher' ); ?></p>
+								</div>
+							</div>
+						</div>
+						<div class="rdp-card-body rdp-summary-body">
+							<div class="rdp-summary-group">
+								<div class="rdp-summary-label"><?php esc_html_e( 'Post Types', 'royal-draft-publisher' ); ?></div>
+								<div id="rdp-summary-post-types" class="rdp-summary-pills">
+									<?php foreach ( $allowed_post_types as $pt_slug ) : ?>
+										<span class="rdp-summary-pill <?php echo ( $pt_slug === $default_post_type ) ? 'rdp-summary-pill--default' : ''; ?>">
+											<?php echo esc_html( self::post_type_label( $pt_slug ) ); ?>
+											<?php if ( $pt_slug === $default_post_type ) : ?>
+												<small>(<?php esc_html_e( 'default', 'royal-draft-publisher' ); ?>)</small>
+											<?php endif; ?>
+										</span>
+									<?php endforeach; ?>
+								</div>
+							</div>
+
+							<div class="rdp-summary-group">
+								<div class="rdp-summary-label"><?php esc_html_e( 'Statuses', 'royal-draft-publisher' ); ?></div>
+								<div id="rdp-summary-statuses" class="rdp-summary-pills">
+									<?php foreach ( $allowed_statuses as $st_slug ) : ?>
+										<?php
+										$st_cls = 'rdp-summary-pill';
+										if ( 'publish' === $st_slug ) {
+											$st_cls .= ' rdp-summary-pill--warn';
+										} elseif ( $st_slug === $default_status ) {
+											$st_cls .= ' rdp-summary-pill--default';
+										}
+										?>
+										<span class="<?php echo esc_attr( $st_cls ); ?>">
+											<?php echo esc_html( self::status_label( $st_slug ) ); ?>
+											<?php if ( $st_slug === $default_status ) : ?>
+												<small>(<?php esc_html_e( 'default', 'royal-draft-publisher' ); ?>)</small>
+											<?php endif; ?>
+										</span>
+									<?php endforeach; ?>
+								</div>
+							</div>
+
+							<div class="rdp-summary-group">
+								<div class="rdp-summary-label"><?php esc_html_e( 'Permissions', 'royal-draft-publisher' ); ?></div>
+								<div id="rdp-summary-perms" class="rdp-summary-pills">
+									<?php if ( $allow_create ) : ?>
+										<span class="rdp-summary-pill rdp-summary-pill--ok"><?php esc_html_e( 'Create', 'royal-draft-publisher' ); ?></span>
+									<?php endif; ?>
+									<?php if ( $allow_edit ) : ?>
+										<span class="rdp-summary-pill rdp-summary-pill--ok"><?php esc_html_e( 'Edit', 'royal-draft-publisher' ); ?></span>
+									<?php endif; ?>
+									<?php if ( $allow_edit_published ) : ?>
+										<span class="rdp-summary-pill rdp-summary-pill--warn"><?php esc_html_e( 'Edit Live', 'royal-draft-publisher' ); ?></span>
+									<?php endif; ?>
+									<?php if ( ! $allow_create && ! $allow_edit ) : ?>
+										<span class="rdp-summary-pill"><?php esc_html_e( 'None', 'royal-draft-publisher' ); ?></span>
+									<?php endif; ?>
+								</div>
+							</div>
+
+							<div class="rdp-summary-group rdp-summary-group--routes">
+								<div class="rdp-summary-label"><?php esc_html_e( 'Available Routes', 'royal-draft-publisher' ); ?></div>
+								<ul class="rdp-route-list">
+									<li><span class="rdp-method rdp-method--get">GET</span><code>/ping</code><span class="rdp-route-note"><?php esc_html_e( 'Status & quota', 'royal-draft-publisher' ); ?></span></li>
+									<li><span class="rdp-method rdp-method--get">GET</span><code>/categories</code><span class="rdp-route-note"><?php esc_html_e( 'List terms', 'royal-draft-publisher' ); ?></span></li>
+									<li><span class="rdp-method rdp-method--get">GET</span><code>/check-slug</code><span class="rdp-route-note"><?php esc_html_e( 'Slug check', 'royal-draft-publisher' ); ?></span></li>
+									<li><span class="rdp-method rdp-method--post">POST</span><code>/media</code><span class="rdp-route-note"><?php esc_html_e( 'Image upload', 'royal-draft-publisher' ); ?></span></li>
+									<li><span class="rdp-method rdp-method--post">POST</span><code>/posts</code><span class="rdp-route-note"><?php esc_html_e( 'Create item', 'royal-draft-publisher' ); ?></span></li>
+									<li><span class="rdp-method rdp-method--get">GET</span><code>/posts/{id}</code><span class="rdp-route-note"><?php esc_html_e( 'Read item', 'royal-draft-publisher' ); ?></span></li>
+									<li><span class="rdp-method rdp-method--post">POST</span><code>/posts/{id}</code><span class="rdp-route-note"><?php esc_html_e( 'Update item', 'royal-draft-publisher' ); ?></span></li>
+								</ul>
+							</div>
+						</div>
+					</section>
+				</div>
 			</div>
 
 			<!-- Recent API Activity Card -->
@@ -1338,7 +1701,29 @@ final class Royal_Draft_Publisher {
 		if ( ! in_array( $post_type, $allowed_post_types, true ) ) {
 			$post_type = $allowed_post_types[0];
 		}
-		$post_mode              = isset( $extra['post_mode'] ) ? self::sanitize_post_mode( $extra['post_mode'] ) : self::sanitize_post_mode( $settings['post_mode'] );
+		if ( array_key_exists( 'allowed_statuses', $extra ) ) {
+			$allowed_statuses = self::sanitize_allowed_statuses( $extra['allowed_statuses'] );
+		} elseif ( array_key_exists( 'post_mode', $extra ) ) {
+			$allowed_statuses = self::allowed_post_statuses( $extra['post_mode'] );
+		} else {
+			$allowed_statuses = self::active_allowed_statuses( $settings );
+		}
+		if ( empty( $allowed_statuses ) ) {
+			return new WP_Error( 'rdp_badstatus', __( 'Select at least one allowed post status (Draft, Schedule, or Publish).', 'royal-draft-publisher' ) );
+		}
+		$default_status = array_key_exists( 'default_status', $extra )
+			? sanitize_key( (string) $extra['default_status'] )
+			: self::default_post_status( $settings );
+		if ( ! in_array( $default_status, $allowed_statuses, true ) ) {
+			$default_status = in_array( 'draft', $allowed_statuses, true ) ? 'draft' : $allowed_statuses[0];
+		}
+		$post_mode            = self::derive_post_mode( $allowed_statuses );
+		$allow_create         = array_key_exists( 'allow_create', $extra ) ? (bool) $extra['allow_create'] : ! empty( $settings['allow_create'] );
+		$allow_edit           = array_key_exists( 'allow_edit', $extra ) ? (bool) $extra['allow_edit'] : ! empty( $settings['allow_edit'] );
+		$allow_edit_published = $allow_edit && ( array_key_exists( 'allow_edit_published', $extra ) ? (bool) $extra['allow_edit_published'] : ! empty( $settings['allow_edit_published'] ) );
+		if ( ! $allow_create && ! $allow_edit ) {
+			return new WP_Error( 'rdp_nopermission', __( 'Enable at least one API action (Create new items or Edit existing items).', 'royal-draft-publisher' ) );
+		}
 		$hourly_limit           = isset( $extra['hourly_limit'] ) ? self::sanitize_hourly_limit( $extra['hourly_limit'] ) : self::sanitize_hourly_limit( $settings['hourly_limit'] );
 		$schedule_enabled       = isset( $extra['schedule_enabled'] ) ? (bool) $extra['schedule_enabled'] : false;
 		$schedule_start_date    = isset( $extra['schedule_start_date'] ) ? trim( (string) $extra['schedule_start_date'] ) : '';
@@ -1346,8 +1731,9 @@ final class Royal_Draft_Publisher {
 		$schedule_interval_days = isset( $extra['schedule_interval_days'] ) ? max( 1, min( 30, absint( $extra['schedule_interval_days'] ) ) ) : 1;
 		$schedule_reset_next    = ! empty( $extra['schedule_reset_next'] );
 
-		$author_id    = absint( $author_id );
-		$missing_caps = self::missing_author_caps_for_types( $author_id, $allowed_post_types, 'draft' !== $post_mode );
+		$author_id       = absint( $author_id );
+		$require_publish = self::requires_publish_capability( $allowed_statuses, $allow_edit_published );
+		$missing_caps    = self::missing_author_caps_for_types( $author_id, $allowed_post_types, $require_publish );
 		if ( ! empty( $missing_caps['edit'] ) ) {
 			return new WP_Error(
 				'rdp_noauthor',
@@ -1358,12 +1744,12 @@ final class Royal_Draft_Publisher {
 				)
 			);
 		}
-		if ( 'draft' !== $post_mode && ! empty( $missing_caps['publish'] ) ) {
+		if ( $require_publish && ! empty( $missing_caps['publish'] ) ) {
 			return new WP_Error(
 				'rdp_nopublishcap',
 				sprintf(
 					/* translators: %s: comma-separated post type slugs. */
-					__( 'The selected author must have permission to publish/schedule all selected post types for Schedule-Only or Both mode (missing: %s).', 'royal-draft-publisher' ),
+					__( 'The selected author must have permission to publish/schedule all selected post types when Schedule, Publish, or Edit Published is enabled (missing: %s).', 'royal-draft-publisher' ),
 					implode( ', ', $missing_caps['publish'] )
 				)
 			);
@@ -1402,6 +1788,11 @@ final class Royal_Draft_Publisher {
 		$settings['post_type']              = $post_type;
 		$settings['allowed_post_types']     = $allowed_post_types;
 		$settings['post_mode']              = $post_mode;
+		$settings['allowed_statuses']       = $allowed_statuses;
+		$settings['default_status']         = $default_status;
+		$settings['allow_create']           = $allow_create;
+		$settings['allow_edit']             = $allow_edit;
+		$settings['allow_edit_published']   = $allow_edit_published;
 		$settings['schedule_enabled']       = $schedule_enabled;
 		$settings['schedule_start_date']    = $schedule_start_date;
 		$settings['schedule_time']          = $schedule_time;
@@ -1436,7 +1827,7 @@ final class Royal_Draft_Publisher {
 		if ( ! in_array( self::configured_post_type( $settings ), $active_post_types, true ) ) {
 			$settings['post_type'] = $active_post_types[0];
 		}
-		$require_publish = ( 'draft' !== self::sanitize_post_mode( $settings['post_mode'] ) );
+		$require_publish = self::requires_publish_capability( $settings );
 		$missing_caps    = self::missing_author_caps_for_types( (int) $settings['author_id'], $active_post_types, $require_publish );
 		if ( ! empty( $missing_caps['edit'] ) ) {
 			return new WP_Error(
@@ -1453,7 +1844,7 @@ final class Royal_Draft_Publisher {
 				'rdp_nopublishcap',
 				sprintf(
 					/* translators: %s: comma-separated post type slugs. */
-					__( 'The selected author must have permission to publish/schedule all selected post types for Schedule-Only or Both mode (missing: %s).', 'royal-draft-publisher' ),
+					__( 'The selected author must have permission to publish/schedule all selected post types when Schedule, Publish, or Edit Published is enabled (missing: %s).', 'royal-draft-publisher' ),
 					implode( ', ', $missing_caps['publish'] )
 				)
 			);
@@ -1502,7 +1893,21 @@ final class Royal_Draft_Publisher {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$hourly_limit = isset( $_POST['hourly_limit'] ) ? absint( $_POST['hourly_limit'] ) : 120;
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
-		$post_mode = isset( $_POST['post_mode'] ) ? sanitize_key( wp_unslash( $_POST['post_mode'] ) ) : 'draft';
+		$post_mode_submitted = isset( $_POST['post_mode'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$post_mode = $post_mode_submitted ? sanitize_key( wp_unslash( $_POST['post_mode'] ) ) : 'draft';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- nonce checked above; sanitized by sanitize_allowed_statuses().
+		$allowed_statuses = isset( $_POST['allowed_statuses'] ) ? self::sanitize_allowed_statuses( wp_unslash( $_POST['allowed_statuses'] ) ) : array();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$default_status_submitted = isset( $_POST['default_status'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$default_status = $default_status_submitted ? sanitize_key( wp_unslash( $_POST['default_status'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$allow_create = ! empty( $_POST['allow_create'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$allow_edit = ! empty( $_POST['allow_edit'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$allow_edit_published = ! empty( $_POST['allow_edit_published'] );
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$post_type_submitted = isset( $_POST['post_type'] );
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
@@ -1524,7 +1929,10 @@ final class Royal_Draft_Publisher {
 
 		$extra = array(
 			'hourly_limit'           => $hourly_limit,
-			'post_mode'              => $post_mode,
+			'allowed_statuses'       => $allowed_statuses,
+			'allow_create'           => $allow_create,
+			'allow_edit'             => $allow_edit,
+			'allow_edit_published'   => $allow_edit_published,
 			'allowed_post_types'     => $allowed_post_types,
 			'schedule_enabled'       => $schedule_enabled,
 			'schedule_start_date'    => $schedule_start_date,
@@ -1533,6 +1941,13 @@ final class Royal_Draft_Publisher {
 			'schedule_reset_next'    => $schedule_reset_next,
 			'allowed_taxonomies'     => $allowed_taxonomies,
 		);
+		if ( $default_status_submitted ) {
+			$extra['default_status'] = $default_status;
+		}
+		if ( $post_mode_submitted && empty( $allowed_statuses ) ) {
+			unset( $extra['allowed_statuses'] );
+			$extra['post_mode'] = $post_mode;
+		}
 		if ( $post_type_submitted ) {
 			$extra['post_type'] = $post_type;
 		}
@@ -1588,7 +2003,21 @@ final class Royal_Draft_Publisher {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$hourly_limit = isset( $_POST['hourly_limit'] ) ? absint( $_POST['hourly_limit'] ) : 120;
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
-		$post_mode = isset( $_POST['post_mode'] ) ? sanitize_key( wp_unslash( $_POST['post_mode'] ) ) : 'draft';
+		$post_mode_submitted = isset( $_POST['post_mode'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$post_mode = $post_mode_submitted ? sanitize_key( wp_unslash( $_POST['post_mode'] ) ) : 'draft';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- nonce checked above; sanitized by sanitize_allowed_statuses().
+		$allowed_statuses = isset( $_POST['allowed_statuses'] ) ? self::sanitize_allowed_statuses( wp_unslash( $_POST['allowed_statuses'] ) ) : array();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$default_status_submitted = isset( $_POST['default_status'] );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$default_status = $default_status_submitted ? sanitize_key( wp_unslash( $_POST['default_status'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$allow_create = ! empty( $_POST['allow_create'] ) && '0' !== (string) $_POST['allow_create'];
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$allow_edit = ! empty( $_POST['allow_edit'] ) && '0' !== (string) $_POST['allow_edit'];
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+		$allow_edit_published = ! empty( $_POST['allow_edit_published'] ) && '0' !== (string) $_POST['allow_edit_published'];
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 		$post_type_submitted = isset( $_POST['post_type'] );
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
@@ -1610,7 +2039,10 @@ final class Royal_Draft_Publisher {
 
 		$extra = array(
 			'hourly_limit'           => $hourly_limit,
-			'post_mode'              => $post_mode,
+			'allowed_statuses'       => $allowed_statuses,
+			'allow_create'           => $allow_create,
+			'allow_edit'             => $allow_edit,
+			'allow_edit_published'   => $allow_edit_published,
 			'allowed_post_types'     => $allowed_post_types,
 			'schedule_enabled'       => $schedule_enabled,
 			'schedule_start_date'    => $schedule_start_date,
@@ -1619,6 +2051,13 @@ final class Royal_Draft_Publisher {
 			'schedule_reset_next'    => $schedule_reset_next,
 			'allowed_taxonomies'     => $allowed_taxonomies,
 		);
+		if ( $default_status_submitted ) {
+			$extra['default_status'] = $default_status;
+		}
+		if ( $post_mode_submitted && empty( $allowed_statuses ) ) {
+			unset( $extra['allowed_statuses'] );
+			$extra['post_mode'] = $post_mode;
+		}
 		if ( $post_type_submitted ) {
 			$extra['post_type'] = $post_type;
 		}
@@ -1756,7 +2195,10 @@ final class Royal_Draft_Publisher {
 			. '|' . (string) $settings['key_hash']
 			. '|' . (int) $settings['author_id']
 			. '|' . implode( ',', self::active_allowed_post_types( $settings ) ) . ':' . self::default_post_type( $settings )
-			. '|' . self::sanitize_post_mode( $settings['post_mode'] )
+			. '|' . implode( ',', self::active_allowed_statuses( $settings ) ) . ':' . self::default_post_status( $settings )
+			. '|' . ( ! empty( $settings['allow_create'] ) ? '1' : '0' )
+			. ( ! empty( $settings['allow_edit'] ) ? '1' : '0' )
+			. ( ! empty( $settings['allow_edit_published'] ) ? '1' : '0' )
 			. '|' . self::sanitize_hourly_limit( $settings['hourly_limit'] )
 			. '|' . hash( 'sha256', $key );
 
@@ -1809,9 +2251,9 @@ final class Royal_Draft_Publisher {
 		}
 
 		$post_type       = self::default_post_type( $settings );
-		$require_publish = ( 'draft' !== self::sanitize_post_mode( $settings['post_mode'] ) );
+		$require_publish = self::requires_publish_capability( $settings );
 		if ( ! self::valid_author( (int) $settings['author_id'], $require_publish, $post_type ) ) {
-			return new WP_Error( 'rdp_invalid_author', __( 'The configured post author does not have the required capabilities for the active post type and mode.', 'royal-draft-publisher' ), array( 'status' => 403 ) );
+			return new WP_Error( 'rdp_invalid_author', __( 'The configured post author does not have the required capabilities for the active post type and permissions.', 'royal-draft-publisher' ), array( 'status' => 403 ) );
 		}
 
 		// Overall request budget for this key per UTC hour bucket.
@@ -1907,12 +2349,16 @@ final class Royal_Draft_Publisher {
 	public static function route_ping( $request ) {
 		$settings           = self::settings();
 		$author             = get_user_by( 'id', (int) $settings['author_id'] );
-		$allowed_post_types = self::active_allowed_post_types( $settings );
-		$post_type          = self::default_post_type( $settings );
-		$post_mode          = self::sanitize_post_mode( $settings['post_mode'] );
-		$allowed_statuses   = self::allowed_post_statuses( $post_mode );
-		$candidate          = self::settings_schedule_candidate( $settings );
-		$rate_limit         = self::rate_limit_status( $settings );
+		$allowed_post_types   = self::active_allowed_post_types( $settings );
+		$post_type            = self::default_post_type( $settings );
+		$allowed_statuses     = self::active_allowed_statuses( $settings );
+		$default_status       = self::default_post_status( $settings );
+		$post_mode            = self::derive_post_mode( $allowed_statuses );
+		$allow_create         = ! empty( $settings['allow_create'] );
+		$allow_edit           = ! empty( $settings['allow_edit'] );
+		$allow_edit_published = $allow_edit && ! empty( $settings['allow_edit_published'] );
+		$candidate            = self::settings_schedule_candidate( $settings );
+		$rate_limit           = self::rate_limit_status( $settings );
 
 		return self::ok( array(
 			'plugin'               => 'royal-draft-publisher',
@@ -1928,9 +2374,13 @@ final class Royal_Draft_Publisher {
 			'post_type_available'  => ! empty( $allowed_post_types ),
 			'supports_categories'  => self::post_type_supports_taxonomy( $post_type, 'category' ),
 			'supports_tags'        => self::post_type_supports_taxonomy( $post_type, 'post_tag' ),
-			'draft_only'           => ( 'draft' === $post_mode ),
+			'draft_only'           => ( array( 'draft' ) === $allowed_statuses ),
 			'post_mode'            => $post_mode,
 			'allowed_statuses'     => $allowed_statuses,
+			'default_status'       => $default_status,
+			'allow_create'         => $allow_create,
+			'allow_edit'           => $allow_edit,
+			'allow_edit_published' => $allow_edit_published,
 			'allowed_taxonomies'   => self::active_allowed_taxonomies( $settings, ! empty( $allowed_post_types ) ? $allowed_post_types : array( $post_type ) ),
 			'schedule_enabled'     => ! empty( $settings['schedule_enabled'] ),
 			'schedule_next'        => $candidate ? $candidate['post_date'] : '',
@@ -2828,8 +3278,15 @@ final class Royal_Draft_Publisher {
 			return self::ok( array( 'post' => self::post_summary( $existing ), 'idempotent' => true ) );
 		}
 
-		$post_mode        = self::sanitize_post_mode( $settings['post_mode'] );
-		$allowed_statuses = self::allowed_post_statuses( $post_mode );
+		if ( empty( $settings['allow_create'] ) ) {
+			return self::error(
+				'rdp_create_disabled',
+				__( 'Creating new items via the API is disabled in plugin settings.', 'royal-draft-publisher' ),
+				403
+			);
+		}
+
+		$allowed_statuses = self::active_allowed_statuses( $settings );
 		$raw_status       = $request->get_param( 'status' );
 		if ( null !== $raw_status ) {
 			if ( ! is_string( $raw_status ) || ! in_array( $raw_status, $allowed_statuses, true ) ) {
@@ -2842,10 +3299,11 @@ final class Royal_Draft_Publisher {
 			}
 			$target_status = $raw_status;
 		} else {
-			$target_status = ( 'future' === $post_mode ) ? 'future' : 'draft';
+			$target_status = self::default_post_status( $settings );
 		}
 
-		if ( ! self::valid_author( (int) $settings['author_id'], 'future' === $target_status, $post_type ) ) {
+		$needs_publish_cap = in_array( $target_status, array( 'future', 'publish' ), true );
+		if ( ! self::valid_author( (int) $settings['author_id'], $needs_publish_cap, $post_type ) ) {
 			return self::error(
 				'rdp_invalid_author',
 				sprintf(
@@ -2937,7 +3395,7 @@ final class Royal_Draft_Publisher {
 			return $post_date;
 		}
 		$used_schedule_candidate = null;
-		if ( null === $post_date ) {
+		if ( null === $post_date && 'publish' !== $target_status ) {
 			$candidate = self::settings_schedule_candidate( $settings );
 			if ( $candidate ) {
 				$post_date               = $candidate['post_date'];
@@ -2948,6 +3406,15 @@ final class Royal_Draft_Publisher {
 			$future_dt = self::validate_future_post_date( $post_date );
 			if ( is_wp_error( $future_dt ) ) {
 				return $future_dt;
+			}
+		} elseif ( 'publish' === $target_status && null !== $post_date ) {
+			$pub_dt = DateTimeImmutable::createFromFormat( 'Y-m-d H:i:s', $post_date, wp_timezone() );
+			if ( $pub_dt && $pub_dt->getTimestamp() > ( time() + 120 ) ) {
+				return self::error(
+					'rdp_future_date_for_publish',
+					__( 'Use status "future" when setting a future post_date more than 2 minutes ahead.', 'royal-draft-publisher' ),
+					422
+				);
 			}
 		}
 
@@ -2997,13 +3464,20 @@ final class Royal_Draft_Publisher {
 		update_post_meta( $post_id, '_rdp_source', 'royal-draft-publisher' );
 		$seo = self::apply_seo( $post_id, $request );
 
+		$create_log_action = 'create_draft';
+		if ( 'publish' === $target_status ) {
+			$create_log_action = 'create_published';
+		} elseif ( 'future' === $target_status ) {
+			$create_log_action = 'create_scheduled';
+		}
+
 		$taxonomy_apply = self::apply_post_taxonomies( $post_id, $resolved_taxonomies, true );
 		if ( is_wp_error( $taxonomy_apply ) ) {
-			self::log( 'future' === $target_status ? 'create_scheduled' : 'create_draft', 'taxonomy_error', $post_id, $slug );
+			self::log( $create_log_action, 'taxonomy_error', $post_id, $slug );
 			return $taxonomy_apply;
 		}
 
-		self::log( 'future' === $target_status ? 'create_scheduled' : 'create_draft', 'success', $post_id, $slug );
+		self::log( $create_log_action, 'success', $post_id, $slug );
 		return self::ok( array(
 			'post'       => self::post_summary( get_post( $post_id ) ),
 			'seo'        => $seo,
@@ -3030,8 +3504,15 @@ final class Royal_Draft_Publisher {
 		if ( empty( $allowed_post_types ) ) {
 			return self::post_type_unavailable_error( self::configured_post_type( $settings ) );
 		}
-		$post_mode        = self::sanitize_post_mode( $settings['post_mode'] );
-		$allowed_statuses = self::allowed_post_statuses( $post_mode );
+		if ( empty( $settings['allow_edit'] ) ) {
+			return self::error(
+				'rdp_edit_disabled',
+				__( 'Editing existing items via the API is disabled in plugin settings.', 'royal-draft-publisher' ),
+				403
+			);
+		}
+		$allowed_statuses     = self::active_allowed_statuses( $settings );
+		$allow_edit_published = ! empty( $settings['allow_edit_published'] );
 
 		$post = get_post( absint( $request['id'] ) );
 		if ( ! $post || ! in_array( $post->post_type, $allowed_post_types, true ) ) {
@@ -3052,7 +3533,19 @@ final class Royal_Draft_Publisher {
 				);
 			}
 		}
-		if ( ! in_array( $post->post_status, $allowed_statuses, true ) ) {
+		if ( 'publish' === $post->post_status ) {
+			if ( ! $allow_edit_published ) {
+				return self::error(
+					'rdp_published_edit_disabled',
+					__( 'Editing already-published items is disabled in plugin settings.', 'royal-draft-publisher' ),
+					409,
+					array(
+						'current_status'   => $post->post_status,
+						'allowed_statuses' => $allowed_statuses,
+					)
+				);
+			}
+		} elseif ( ! in_array( $post->post_status, $allowed_statuses, true ) ) {
 			return self::error(
 				'rdp_not_draft',
 				__( 'This post status cannot be updated under the current plugin settings.', 'royal-draft-publisher' ),
@@ -3077,7 +3570,8 @@ final class Royal_Draft_Publisher {
 		} else {
 			$target_status = $post->post_status;
 		}
-		if ( ! self::valid_author( (int) $settings['author_id'], 'future' === $target_status, $post_type ) ) {
+		$needs_publish_cap = ( 'publish' === $post->post_status ) || in_array( $target_status, array( 'future', 'publish' ), true );
+		if ( ! self::valid_author( (int) $settings['author_id'], $needs_publish_cap, $post_type ) ) {
 			return self::error(
 				'rdp_invalid_author',
 				sprintf(
@@ -3200,6 +3694,15 @@ final class Royal_Draft_Publisher {
 				$update['post_date_gmt'] = gmdate( 'Y-m-d H:i:s', $future_dt->getTimestamp() );
 				$update['edit_date']     = true;
 			}
+		} elseif ( 'publish' === $target_status && $post_date_provided ) {
+			$pub_dt = DateTimeImmutable::createFromFormat( 'Y-m-d H:i:s', $effective_date, wp_timezone() );
+			if ( $pub_dt && $pub_dt->getTimestamp() > ( time() + 120 ) ) {
+				return self::error(
+					'rdp_future_date_for_publish',
+					__( 'Use status "future" when setting a future post_date more than 2 minutes ahead.', 'royal-draft-publisher' ),
+					422
+				);
+			}
 		}
 
 		$supports_tags = self::post_type_supports_taxonomy( $post_type, 'post_tag' );
@@ -3239,10 +3742,16 @@ final class Royal_Draft_Publisher {
 		if ( $supports_tags && null !== $raw_tags ) {
 			wp_set_post_terms( $post->ID, self::resolve_tags( $raw_tags ), 'post_tag', false );
 		}
+		$update_log_action = 'update_draft';
+		if ( 'publish' === $target_status ) {
+			$update_log_action = 'update_published';
+		} elseif ( 'future' === $target_status ) {
+			$update_log_action = 'update_scheduled';
+		}
 		if ( ! empty( $resolved_taxonomies ) ) {
 			$taxonomy_apply = self::apply_post_taxonomies( $post->ID, $resolved_taxonomies, false );
 			if ( is_wp_error( $taxonomy_apply ) ) {
-				self::log( 'future' === $target_status ? 'update_scheduled' : 'update_draft', 'taxonomy_error', $post->ID, $final_slug );
+				self::log( $update_log_action, 'taxonomy_error', $post->ID, $final_slug );
 				return $taxonomy_apply;
 			}
 		}
@@ -3255,7 +3764,7 @@ final class Royal_Draft_Publisher {
 		}
 		$seo = self::apply_seo( $post->ID, $request );
 
-		self::log( 'future' === $target_status ? 'update_scheduled' : 'update_draft', 'success', $post->ID, $final_slug );
+		self::log( $update_log_action, 'success', $post->ID, $final_slug );
 		return self::ok( array(
 			'post' => self::post_summary( get_post( $post->ID ) ),
 			'seo'  => $seo,

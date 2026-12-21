@@ -4,21 +4,22 @@ Tags: rest api, draft, publishing, api key
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 26.12.21.1
+Stable tag: 26.12.21.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Private REST API for creating WordPress draft or scheduled posts and uploading images with a scoped API key.
+Private REST API for creating and editing WordPress posts (draft, scheduled, or published when enabled) and uploading images with a scoped API key.
 
 == Description ==
 
-Royal Draft Publisher lets an authorized external tool create and update **draft** or **scheduled** posts and upload images through the WordPress REST API, without a browser login.
+Royal Draft Publisher lets an authorized external tool create and update **draft**, **scheduled**, or (when explicitly enabled) **published** items across selected post types, and upload images through the WordPress REST API without a browser login.
 
 Security by design:
 
 * Configurable post types: select one or multiple post types (`post`, `page`, and any registered public/UI custom post type) via checkboxes in Settings, plus choose a Default post type. Only enabled post types can be created, checked, read, or updated via the API key, and author capabilities plus custom taxonomies adapt dynamically.
-* Configurable post mode: allow **Draft only** (default), **Schedule only** (`future` status), or **Draft & Schedule (Both)** from Settings.
-* Never publishes immediately and never deletes: `publish`, `private`, `pending`, and `trash` statuses are always rejected, and scheduled (`future`) posts strictly require a `post_date` at least 2 minutes in the future so WordPress can never auto-publish them on creation.
+* Configurable allowed post statuses: multi-select **Draft**, **Schedule (`future`)**, and **Publish (`publish`, opt-in with security warning)** via checkboxes, plus choose a **Default post status**. `private`, `pending`, and `trash` statuses are always blocked.
+* Separate API permissions: toggle **Allow creating new items** (`POST /posts`), **Allow editing existing items** (`POST /posts/{id}`), and an opt-in **Allow editing already-published items** checkbox (disabled by default). No delete or trash endpoint exists.
+* Scheduled (`future`) items strictly require a `post_date` at least 2 minutes in the future so WordPress can never auto-publish them on creation. Explicit `publish` requests with a future `post_date` (> 2 min ahead) are rejected with HTTP `422`.
 * Optional automatic schedule date rule: set a First schedule date & time and Days between posts (1–30); each new post receives the next slot unless an explicit `post_date` is sent in the API request.
 * The API key is shown once; only a SHA-256 hash is stored.
 * HTTPS is required. The key is sent in a header, never in the URL.
@@ -48,13 +49,13 @@ Base: `/wp-json/royal-draft/v1/`
 
 Send the key as `X-RDP-API-Key: <key>` or `Authorization: Bearer <key>`.
 
-* `GET /ping` — verify key, site, author, enabled post types (`allowed_post_types`, `post_types`, default `post_type`, `post_type_label`, `post_type_available`, `supports_categories`, `supports_tags`), allowed post mode (`draft`, `future`, `both`), allowed custom taxonomies (`allowed_taxonomies`), schedule rule status, SEO plugin, image limit, and hourly rate-limit quota (`rate_limit_per_hour`, `rate_limit_used`, `rate_limit_remaining`, `retry_after_seconds`).
+* `GET /ping` — verify key, site, author, enabled post types (`allowed_post_types`, `post_types`, default `post_type`, `post_type_label`, `post_type_available`, `supports_categories`, `supports_tags`), allowed post statuses (`allowed_statuses`, `default_status`, legacy `post_mode`), API permissions (`allow_create`, `allow_edit`, `allow_edit_published`), allowed custom taxonomies (`allowed_taxonomies`), schedule rule status, SEO plugin, image limit, and hourly rate-limit quota (`rate_limit_per_hour`, `rate_limit_used`, `rate_limit_remaining`, `retry_after_seconds`).
 * `GET /categories` — list existing categories.
 * `GET /check-slug?slug=...&post_type=...` — check whether a slug is already used within an enabled post type (or across all enabled post types when `post_type` is omitted).
 * `POST /media` — multipart upload, field `file`; optional `alt_text`, `title`, `caption`, `purpose` (`featured` or `inline`), `client_request_id`.
-* `POST /posts` — JSON: `title`, `content`, `slug`, `client_request_id` required (`category_slugs` required when the target post type supports built-in `category`); optional `post_type` (must be enabled in Settings; defaults to the configured Default post type), `status` (`draft` or `future` when permitted by Settings), `post_date` (`Y-m-d H:i:s` in site timezone), `excerpt`, `tags` (when supported), `taxonomies` (object mapping enabled taxonomy slug to array of existing term slugs) or `<taxonomy>_slugs` shortcuts (e.g. `language_slugs`), `featured_media_id`, `seo_title`, `meta_description`, `focus_keyword`.
+* `POST /posts` — JSON (requires **Allow creating new items**): `title`, `content`, `slug`, `client_request_id` required (`category_slugs` required when the target post type supports built-in `category`); optional `post_type` (must be enabled in Settings; defaults to the configured Default post type), `status` (`draft`, `future`, or `publish` when enabled in Settings; defaults to Default post status), `post_date` (`Y-m-d H:i:s` in site timezone), `excerpt`, `tags` (when supported), `taxonomies` (object mapping enabled taxonomy slug to array of existing term slugs) or `<taxonomy>_slugs` shortcuts (e.g. `language_slugs`), `featured_media_id`, `seo_title`, `meta_description`, `focus_keyword`.
 * `GET /posts/{id}` — draft/post summary for verification (scoped to enabled post types).
-* `POST /posts/{id}` — update an item of an enabled post type in an allowed status (`draft` and/or `future` per Settings), including optional `taxonomies` or `<taxonomy>_slugs` for enabled custom taxonomies (pass `[]` to clear terms for that taxonomy). Changing an item's `post_type` or updating published posts is rejected.
+* `POST /posts/{id}` — update an item of an enabled post type (requires **Allow editing existing items**; updating live `publish` items requires **Allow editing already-published items**), including optional `taxonomies` or `<taxonomy>_slugs` for enabled custom taxonomies (pass `[]` to clear terms for that taxonomy). Changing an item's `post_type` is rejected.
 
 `client_request_id` makes retries safe: repeating a create request with the same ID returns the original draft instead of creating a duplicate.
 
@@ -62,7 +63,7 @@ Send the key as `X-RDP-API-Key: <key>` or `Authorization: Bearer <key>`.
 
 = Can the API publish a post immediately? =
 
-No. By default the API is Draft-Only. Even if you enable Schedule-Only or Draft & Schedule mode in Settings, the API only permits `draft` or `future` (scheduled at least 2 minutes ahead in site time) and never permits `publish` or immediate publishing.
+No by default — the plugin starts in Draft-Only mode. Site administrators can opt in to **Schedule (`future`)** and/or **Publish (`publish`)** statuses and **Allow editing already-published items** from Settings > Royal Draft Publisher. `private`, `pending`, and `trash`/delete actions are always blocked.
 
 = What happens if the key leaks? =
 
@@ -77,6 +78,17 @@ The API only works over HTTPS. Make sure the site URL uses https:// and the cert
 An image with the exact same filename already exists. The plugin never renames uploads silently, so featured image filenames stay exactly equal to the post slug.
 
 == Changelog ==
+
+= 26.12.21.3 =
+* Improvement: Redesigned the Settings > Royal Draft Publisher layout with an asymmetric 2-column grid, a sticky right sidebar (`API Key & Endpoint` + a new live `Active Scope & Routes` summary card with endpoint cheat-sheet), compact 2-column scrollable grids for Allowed post types and Allowed custom taxonomies, a 3-column status grid, and paired rows for Default post type/status and image/rate limits.
+* Improvement: Added a live selected-count pill, quick search filter (when more than 3 post types exist), and `Select all` / `Only post` actions for Allowed post types.
+* Tweak: Removed the outdated Draft-Only Guarantee line from `AGENTS.md` to match the plugin's configurable opt-in status and edit permissions.
+
+= 26.12.21.2 =
+* Feature: Replaced the single Allowed post mode dropdown with multi-select **Allowed post statuses** checkboxes (`draft`, `future`, and opt-in `publish` with live-content security warning) plus a **Default post status** selector.
+* Feature: Added separate **API permissions (Create & Edit)** checkboxes: **Allow creating new items** (`POST /posts`), **Allow editing existing items** (`POST /posts/{id}`), and opt-in **Allow editing already-published items** (disabled by default). No delete or trash endpoint exists.
+* Fix: Built-in `post` and `page` labels (and the Hero KPI like `Post +4`) now strictly use English defaults wrapped in the `'royal-draft-publisher'` text domain instead of leaking WordPress core's translated locale labels, and custom post type / taxonomy labels guard against leaking Bengali strings outside the plugin's `.po`/`.mo` files.
+* Improvement: Exposed `allowed_statuses`, `default_status`, `allow_create`, `allow_edit`, and `allow_edit_published` in `GET /ping` while keeping `post_mode` synced for backwards compatibility.
 
 = 26.12.21.1 =
 * Feature: Upgraded Post type selection to multi-select **Allowed post types** checkboxes (highlighting Custom Post Types with a `Custom` badge) alongside a **Default post type** selector in Settings > Royal Draft Publisher.
