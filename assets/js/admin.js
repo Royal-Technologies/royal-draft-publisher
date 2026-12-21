@@ -41,6 +41,9 @@
 	var editPublishedWarn = document.getElementById('rdp-edit-published-warn');
 	var taxonomyBox = document.getElementById('rdp-taxonomy-box');
 	var taxonomyDesc = document.getElementById('rdp-taxonomy-desc');
+	var readMetaKeysInput = document.getElementById('rdp-read-meta-keys');
+	var writeMetaKeysInput = document.getElementById('rdp-write-meta-keys');
+	var writeMetaWarn = document.getElementById('rdp-write-meta-warn');
 	var scheduleEnabledInput = document.getElementById('rdp-schedule-enabled');
 	var scheduleFields = document.getElementById('rdp-schedule-fields');
 	var scheduleStartInput = document.getElementById('rdp-schedule-start');
@@ -523,6 +526,14 @@
 		}
 	}
 
+	function syncWriteMetaWarning() {
+		if (!writeMetaWarn || !writeMetaKeysInput) {
+			return;
+		}
+		var hasKeys = writeMetaKeysInput.value.trim().length > 0;
+		writeMetaWarn.hidden = !hasKeys;
+	}
+
 	function syncHourlyLimitWarning() {
 		if (!hourlyLimitWarn || !hourlyLimitInput) {
 			return;
@@ -691,6 +702,13 @@
 				});
 			}
 		}
+		if (readMetaKeysInput && Array.isArray(data.allowed_read_meta_keys)) {
+			readMetaKeysInput.value = data.allowed_read_meta_keys.join('\n');
+		}
+		if (writeMetaKeysInput && Array.isArray(data.allowed_write_meta_keys)) {
+			writeMetaKeysInput.value = data.allowed_write_meta_keys.join('\n');
+		}
+		syncWriteMetaWarning();
 		syncAuthorWarning();
 		syncScheduleFields();
 		syncScopeSummary();
@@ -1108,6 +1126,12 @@
 	}
 	syncScheduleFields();
 
+	if (writeMetaKeysInput) {
+		writeMetaKeysInput.addEventListener('input', syncWriteMetaWarning);
+		writeMetaKeysInput.addEventListener('change', syncWriteMetaWarning);
+		syncWriteMetaWarning();
+	}
+
 	if (hourlyLimitInput) {
 		hourlyLimitInput.addEventListener('input', syncHourlyLimitWarning);
 		hourlyLimitInput.addEventListener('change', syncHourlyLimitWarning);
@@ -1153,7 +1177,9 @@
 				schedule_time: scheduleTimeInput ? scheduleTimeInput.value : '09:00',
 				schedule_interval_days: scheduleIntervalInput ? scheduleIntervalInput.value : '1',
 				schedule_reset_next: scheduleResetInput && scheduleResetInput.checked ? '1' : '0',
-				'allowed_taxonomies[]': selectedTaxonomies
+				'allowed_taxonomies[]': selectedTaxonomies,
+				allowed_read_meta_keys: readMetaKeysInput ? readMetaKeysInput.value : '',
+				allowed_write_meta_keys: writeMetaKeysInput ? writeMetaKeysInput.value : ''
 			};
 			setBtnLoading(saveBtn, true, i18n.saving || 'Saving...');
 

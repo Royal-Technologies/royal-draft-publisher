@@ -4,7 +4,7 @@
  * Plugin URI:        https://github.com/Royal-Technologies/royal-draft-publisher
  * Update URI:        https://github.com/Royal-Technologies/royal-draft-publisher
  * Description:       Private REST API for creating and editing WordPress posts (draft, scheduled, or published when enabled) and uploading featured images with a scoped API key. No delete endpoint.
- * Version:           26.12.21.3
+ * Version:           26.12.21.4
  * Author:            Royal Technologies
  * Author URI:        https://www.royaltechbd.com/
  * License:           GPL-2.0-or-later
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'RDP_VERSION', '26.12.21.3' );
+define( 'RDP_VERSION', '26.12.21.4' );
 define( 'RDP_FILE', __FILE__ );
 define( 'RDP_OPTION', 'rdp_settings' );
 define( 'RDP_LOG_OPTION', 'rdp_log' );
@@ -97,8 +97,10 @@ final class Royal_Draft_Publisher {
 			'schedule_start_date'    => '',
 			'schedule_time'          => '09:00',
 			'schedule_interval_days' => 1,
-			'schedule_next_date'     => '',
-			'allowed_taxonomies'     => array(),
+			'schedule_next_date'      => '',
+			'allowed_taxonomies'      => array(),
+			'allowed_read_meta_keys'  => array(),
+			'allowed_write_meta_keys' => array(),
 		);
 	}
 
@@ -803,8 +805,10 @@ final class Royal_Draft_Publisher {
 				'schedule_time'          => (string) $settings['schedule_time'],
 				'schedule_interval_days' => (int) $settings['schedule_interval_days'],
 				'schedule_next_date'     => (string) $settings['schedule_next_date'],
-				'allowed_taxonomies'     => self::active_allowed_taxonomies( $settings, $allowed_post_types ),
-				'api_base'               => rest_url( RDP_NAMESPACE ),
+				'allowed_taxonomies'      => self::active_allowed_taxonomies( $settings, $allowed_post_types ),
+				'allowed_read_meta_keys'  => self::parse_meta_keys_input( isset( $settings['allowed_read_meta_keys'] ) ? $settings['allowed_read_meta_keys'] : array() ),
+				'allowed_write_meta_keys' => self::parse_meta_keys_input( isset( $settings['allowed_write_meta_keys'] ) ? $settings['allowed_write_meta_keys'] : array() ),
+				'api_base'                => rest_url( RDP_NAMESPACE ),
 				'log'                    => array_slice( self::log_entries(), 0, 20 ),
 			),
 			$extra
@@ -882,6 +886,8 @@ final class Royal_Draft_Publisher {
 		$tax_target_types     = ! empty( $allowed_post_types ) ? $allowed_post_types : array( $default_post_type );
 		$custom_taxonomies    = self::available_custom_taxonomies( $tax_target_types );
 		$active_taxonomies    = self::active_allowed_taxonomies( $settings, $tax_target_types );
+		$saved_read_meta      = self::parse_meta_keys_input( isset( $settings['allowed_read_meta_keys'] ) ? $settings['allowed_read_meta_keys'] : array() );
+		$saved_write_meta     = self::parse_meta_keys_input( isset( $settings['allowed_write_meta_keys'] ) ? $settings['allowed_write_meta_keys'] : array() );
 		$warn_notices         = array( 'badposttype', 'badstatus', 'nopermission', 'noauthor', 'nopublishcap', 'badschedule', 'nokey' );
 		?>
 		<div class="wrap rdp-wrap">
@@ -1308,6 +1314,29 @@ final class Royal_Draft_Publisher {
 							</div>
 
 							<div class="rdp-field">
+								<label class="rdp-field-label"><?php esc_html_e( 'Allowed custom meta keys (Optional)', 'royal-draft-publisher' ); ?></label>
+								<div class="rdp-field-row">
+									<div>
+										<label class="rdp-sub-label" for="rdp-read-meta-keys"><?php esc_html_e( 'Readable meta keys', 'royal-draft-publisher' ); ?></label>
+										<textarea id="rdp-read-meta-keys" class="rdp-textarea" name="allowed_read_meta_keys" rows="4" placeholder="<?php esc_attr_e( "One meta key per line\ne.g. custom_image_url\nexternal_id", 'royal-draft-publisher' ); ?>"><?php echo esc_textarea( implode( "\n", $saved_read_meta ) ); ?></textarea>
+										<p class="rdp-field-desc"><?php esc_html_e( 'Returned under "meta" on GET /items, GET /posts/{id}, and write responses.', 'royal-draft-publisher' ); ?></p>
+									</div>
+									<div>
+										<label class="rdp-sub-label" for="rdp-write-meta-keys"><?php esc_html_e( 'Writable meta keys', 'royal-draft-publisher' ); ?></label>
+										<textarea id="rdp-write-meta-keys" class="rdp-textarea" name="allowed_write_meta_keys" rows="4" placeholder="<?php esc_attr_e( "One meta key per line\ne.g. needs_review\ncustom_note", 'royal-draft-publisher' ); ?>"><?php echo esc_textarea( implode( "\n", $saved_write_meta ) ); ?></textarea>
+										<p class="rdp-field-desc"><?php esc_html_e( 'Accepted in "meta_fields" on POST /posts/{id}. Writable keys are also readable.', 'royal-draft-publisher' ); ?></p>
+									</div>
+								</div>
+								<p class="rdp-field-desc">
+									<?php esc_html_e( 'Leave blank to block all custom meta access (default). One key per line or comma-separated. Core WordPress, plugin internal, and SEO keys are always blocked. Never whitelist credentials, license data, or raw HTML/shortcode fields. Developers may also use the rdp_allowed_read_meta_keys, rdp_allowed_write_meta_keys, and rdp_blocked_meta_keys filters.', 'royal-draft-publisher' ); ?>
+								</p>
+								<div id="rdp-write-meta-warn" class="rdp-admin-warn" <?php echo empty( $saved_write_meta ) ? 'hidden' : ''; ?>>
+									<span>&#9888;</span>
+									<span><?php esc_html_e( 'Custom meta writing is enabled. Non-whitelisted keys are always rejected with HTTP 422 before saving.', 'royal-draft-publisher' ); ?></span>
+								</div>
+							</div>
+
+							<div class="rdp-field">
 								<div class="rdp-field-row">
 									<div>
 										<label class="rdp-field-label" for="rdp-max-image"><?php esc_html_e( 'Maximum image size', 'royal-draft-publisher' ); ?></label>
@@ -1539,6 +1568,7 @@ final class Royal_Draft_Publisher {
 								<ul class="rdp-route-list">
 									<li><span class="rdp-method rdp-method--get">GET</span><code>/ping</code><span class="rdp-route-note"><?php esc_html_e( 'Status & quota', 'royal-draft-publisher' ); ?></span></li>
 									<li><span class="rdp-method rdp-method--get">GET</span><code>/categories</code><span class="rdp-route-note"><?php esc_html_e( 'List terms', 'royal-draft-publisher' ); ?></span></li>
+									<li><span class="rdp-method rdp-method--get">GET</span><code>/items</code><span class="rdp-route-note"><?php esc_html_e( 'List items', 'royal-draft-publisher' ); ?></span></li>
 									<li><span class="rdp-method rdp-method--get">GET</span><code>/check-slug</code><span class="rdp-route-note"><?php esc_html_e( 'Slug check', 'royal-draft-publisher' ); ?></span></li>
 									<li><span class="rdp-method rdp-method--post">POST</span><code>/media</code><span class="rdp-route-note"><?php esc_html_e( 'Image upload', 'royal-draft-publisher' ); ?></span></li>
 									<li><span class="rdp-method rdp-method--post">POST</span><code>/posts</code><span class="rdp-route-note"><?php esc_html_e( 'Create item', 'royal-draft-publisher' ); ?></span></li>
@@ -1803,6 +1833,16 @@ final class Royal_Draft_Publisher {
 		} else {
 			$settings['allowed_taxonomies'] = self::active_allowed_taxonomies( $settings, $allowed_post_types );
 		}
+		if ( array_key_exists( 'allowed_read_meta_keys', $extra ) ) {
+			$settings['allowed_read_meta_keys'] = self::parse_meta_keys_input( $extra['allowed_read_meta_keys'] );
+		} else {
+			$settings['allowed_read_meta_keys'] = self::parse_meta_keys_input( isset( $settings['allowed_read_meta_keys'] ) ? $settings['allowed_read_meta_keys'] : array() );
+		}
+		if ( array_key_exists( 'allowed_write_meta_keys', $extra ) ) {
+			$settings['allowed_write_meta_keys'] = self::parse_meta_keys_input( $extra['allowed_write_meta_keys'] );
+		} else {
+			$settings['allowed_write_meta_keys'] = self::parse_meta_keys_input( isset( $settings['allowed_write_meta_keys'] ) ? $settings['allowed_write_meta_keys'] : array() );
+		}
 
 		self::save_settings( $settings );
 		return $settings;
@@ -1926,20 +1966,26 @@ final class Royal_Draft_Publisher {
 		$schedule_reset_next = ! empty( $_POST['schedule_reset_next'] );
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- nonce checked above; sanitized by saved_allowed_taxonomies().
 		$allowed_taxonomies = isset( $_POST['allowed_taxonomies'] ) ? self::saved_allowed_taxonomies( wp_unslash( $_POST['allowed_taxonomies'] ) ) : array();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- nonce checked above; sanitized by parse_meta_keys_input().
+		$allowed_read_meta_keys = isset( $_POST['allowed_read_meta_keys'] ) ? self::parse_meta_keys_input( wp_unslash( $_POST['allowed_read_meta_keys'] ) ) : array();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- nonce checked above; sanitized by parse_meta_keys_input().
+		$allowed_write_meta_keys = isset( $_POST['allowed_write_meta_keys'] ) ? self::parse_meta_keys_input( wp_unslash( $_POST['allowed_write_meta_keys'] ) ) : array();
 
 		$extra = array(
-			'hourly_limit'           => $hourly_limit,
-			'allowed_statuses'       => $allowed_statuses,
-			'allow_create'           => $allow_create,
-			'allow_edit'             => $allow_edit,
-			'allow_edit_published'   => $allow_edit_published,
-			'allowed_post_types'     => $allowed_post_types,
-			'schedule_enabled'       => $schedule_enabled,
-			'schedule_start_date'    => $schedule_start_date,
-			'schedule_time'          => $schedule_time,
-			'schedule_interval_days' => $schedule_interval,
-			'schedule_reset_next'    => $schedule_reset_next,
-			'allowed_taxonomies'     => $allowed_taxonomies,
+			'hourly_limit'            => $hourly_limit,
+			'allowed_statuses'        => $allowed_statuses,
+			'allow_create'            => $allow_create,
+			'allow_edit'              => $allow_edit,
+			'allow_edit_published'    => $allow_edit_published,
+			'allowed_post_types'      => $allowed_post_types,
+			'schedule_enabled'        => $schedule_enabled,
+			'schedule_start_date'     => $schedule_start_date,
+			'schedule_time'           => $schedule_time,
+			'schedule_interval_days'  => $schedule_interval,
+			'schedule_reset_next'     => $schedule_reset_next,
+			'allowed_taxonomies'      => $allowed_taxonomies,
+			'allowed_read_meta_keys'  => $allowed_read_meta_keys,
+			'allowed_write_meta_keys' => $allowed_write_meta_keys,
 		);
 		if ( $default_status_submitted ) {
 			$extra['default_status'] = $default_status;
@@ -2036,20 +2082,26 @@ final class Royal_Draft_Publisher {
 		$schedule_reset_next = ! empty( $_POST['schedule_reset_next'] ) && '0' !== (string) $_POST['schedule_reset_next'];
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- nonce checked above; sanitized by saved_allowed_taxonomies().
 		$allowed_taxonomies = isset( $_POST['allowed_taxonomies'] ) ? self::saved_allowed_taxonomies( wp_unslash( $_POST['allowed_taxonomies'] ) ) : array();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- nonce checked above; sanitized by parse_meta_keys_input().
+		$allowed_read_meta_keys = isset( $_POST['allowed_read_meta_keys'] ) ? self::parse_meta_keys_input( wp_unslash( $_POST['allowed_read_meta_keys'] ) ) : array();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- nonce checked above; sanitized by parse_meta_keys_input().
+		$allowed_write_meta_keys = isset( $_POST['allowed_write_meta_keys'] ) ? self::parse_meta_keys_input( wp_unslash( $_POST['allowed_write_meta_keys'] ) ) : array();
 
 		$extra = array(
-			'hourly_limit'           => $hourly_limit,
-			'allowed_statuses'       => $allowed_statuses,
-			'allow_create'           => $allow_create,
-			'allow_edit'             => $allow_edit,
-			'allow_edit_published'   => $allow_edit_published,
-			'allowed_post_types'     => $allowed_post_types,
-			'schedule_enabled'       => $schedule_enabled,
-			'schedule_start_date'    => $schedule_start_date,
-			'schedule_time'          => $schedule_time,
-			'schedule_interval_days' => $schedule_interval,
-			'schedule_reset_next'    => $schedule_reset_next,
-			'allowed_taxonomies'     => $allowed_taxonomies,
+			'hourly_limit'            => $hourly_limit,
+			'allowed_statuses'        => $allowed_statuses,
+			'allow_create'            => $allow_create,
+			'allow_edit'              => $allow_edit,
+			'allow_edit_published'    => $allow_edit_published,
+			'allowed_post_types'      => $allowed_post_types,
+			'schedule_enabled'        => $schedule_enabled,
+			'schedule_start_date'     => $schedule_start_date,
+			'schedule_time'           => $schedule_time,
+			'schedule_interval_days'  => $schedule_interval,
+			'schedule_reset_next'     => $schedule_reset_next,
+			'allowed_taxonomies'      => $allowed_taxonomies,
+			'allowed_read_meta_keys'  => $allowed_read_meta_keys,
+			'allowed_write_meta_keys' => $allowed_write_meta_keys,
 		);
 		if ( $default_status_submitted ) {
 			$extra['default_status'] = $default_status;
@@ -2296,6 +2348,11 @@ final class Royal_Draft_Publisher {
 			'callback'            => array( __CLASS__, 'route_categories' ),
 			'permission_callback' => $auth,
 		) );
+		register_rest_route( RDP_NAMESPACE, '/items', array(
+			'methods'             => 'GET',
+			'callback'            => array( __CLASS__, 'route_items' ),
+			'permission_callback' => $auth,
+		) );
 		register_rest_route( RDP_NAMESPACE, '/check-slug', array(
 			'methods'             => 'GET',
 			'callback'            => array( __CLASS__, 'route_check_slug' ),
@@ -2381,8 +2438,10 @@ final class Royal_Draft_Publisher {
 			'allow_create'         => $allow_create,
 			'allow_edit'           => $allow_edit,
 			'allow_edit_published' => $allow_edit_published,
-			'allowed_taxonomies'   => self::active_allowed_taxonomies( $settings, ! empty( $allowed_post_types ) ? $allowed_post_types : array( $post_type ) ),
-			'schedule_enabled'     => ! empty( $settings['schedule_enabled'] ),
+			'allowed_taxonomies'      => self::active_allowed_taxonomies( $settings, ! empty( $allowed_post_types ) ? $allowed_post_types : array( $post_type ) ),
+			'allowed_read_meta_keys'  => self::active_readable_meta_keys( $settings ),
+			'allowed_write_meta_keys' => self::active_writable_meta_keys( $settings ),
+			'schedule_enabled'        => ! empty( $settings['schedule_enabled'] ),
 			'schedule_next'        => $candidate ? $candidate['post_date'] : '',
 			'site_timezone'        => wp_timezone_string(),
 			'seo_plugin'           => self::seo_plugin(),
@@ -3125,6 +3184,209 @@ final class Royal_Draft_Publisher {
 		return array( 'plugin' => $plugin, 'seo_title' => '', 'meta_description' => '', 'focus_keyword' => '' );
 	}
 
+	/* ---------------------------------------------------------------------
+	 * Generic opt-in custom meta whitelist
+	 * ------------------------------------------------------------------- */
+
+	private static function blocked_meta_keys() {
+		$blocked = array(
+			'_edit_lock',
+			'_edit_last',
+			'_wp_attached_file',
+			'_wp_attachment_metadata',
+			'_wp_attachment_image_alt',
+			'_thumbnail_id',
+			'_wp_page_template',
+			'_wp_old_slug',
+			'_wp_old_date',
+			'_wp_trash_meta_status',
+			'_wp_trash_meta_time',
+			'_wp_desired_post_slug',
+			'_encloseme',
+			'_pingme',
+			'_rdp_client_request_id',
+			'_rdp_source',
+			'_rdp_purpose',
+			'rank_math_title',
+			'rank_math_description',
+			'rank_math_focus_keyword',
+			'_yoast_wpseo_title',
+			'_yoast_wpseo_metadesc',
+			'_yoast_wpseo_focuskw',
+		);
+		$filtered = apply_filters( 'rdp_blocked_meta_keys', $blocked );
+		if ( ! is_array( $filtered ) ) {
+			return $blocked;
+		}
+		$out = array();
+		foreach ( $filtered as $key ) {
+			if ( is_string( $key ) && '' !== trim( $key ) ) {
+				$out[] = trim( $key );
+			}
+		}
+		return array_values( array_unique( array_merge( $blocked, $out ) ) );
+	}
+
+	private static function is_valid_meta_key( $key ) {
+		return is_string( $key ) && 1 === preg_match( '/^_?[a-zA-Z0-9][a-zA-Z0-9_-]{0,126}$/', $key );
+	}
+
+	private static function parse_meta_keys_input( $raw ) {
+		if ( is_string( $raw ) ) {
+			$parts = preg_split( '/[\s,]+/', $raw, -1, PREG_SPLIT_NO_EMPTY );
+			$raw   = is_array( $parts ) ? $parts : array();
+		}
+		if ( ! is_array( $raw ) ) {
+			return array();
+		}
+		$blocked = self::blocked_meta_keys();
+		$out     = array();
+		foreach ( $raw as $item ) {
+			if ( ! is_string( $item ) ) {
+				continue;
+			}
+			$key = trim( $item );
+			if ( '' === $key || ! self::is_valid_meta_key( $key ) || in_array( $key, $blocked, true ) ) {
+				continue;
+			}
+			if ( ! in_array( $key, $out, true ) ) {
+				$out[] = $key;
+			}
+			if ( count( $out ) >= 100 ) {
+				break;
+			}
+		}
+		return $out;
+	}
+
+	private static function active_writable_meta_keys( $settings ) {
+		$saved    = self::parse_meta_keys_input( isset( $settings['allowed_write_meta_keys'] ) ? $settings['allowed_write_meta_keys'] : array() );
+		$filtered = apply_filters( 'rdp_allowed_write_meta_keys', $saved, $settings );
+		return self::parse_meta_keys_input( is_array( $filtered ) ? $filtered : $saved );
+	}
+
+	private static function active_readable_meta_keys( $settings ) {
+		$read_saved = self::parse_meta_keys_input( isset( $settings['allowed_read_meta_keys'] ) ? $settings['allowed_read_meta_keys'] : array() );
+		$writable   = self::active_writable_meta_keys( $settings );
+		$merged     = array_values( array_unique( array_merge( $read_saved, $writable ) ) );
+		$filtered   = apply_filters( 'rdp_allowed_read_meta_keys', $merged, $settings );
+		return self::parse_meta_keys_input( is_array( $filtered ) ? $filtered : $merged );
+	}
+
+	private static function sanitize_meta_value( $value, $depth = 0 ) {
+		if ( $depth > 3 ) {
+			return self::error( 'rdp_invalid_meta_value', __( 'Meta value nesting exceeds the maximum allowed depth of 3.', 'royal-draft-publisher' ), 422 );
+		}
+		if ( null === $value ) {
+			return '';
+		}
+		if ( is_bool( $value ) ) {
+			return $value ? '1' : '0';
+		}
+		if ( is_int( $value ) || is_float( $value ) ) {
+			if ( is_float( $value ) && ( is_nan( $value ) || is_infinite( $value ) ) ) {
+				return self::error( 'rdp_invalid_meta_value', __( 'Meta numeric value must be finite.', 'royal-draft-publisher' ), 422 );
+			}
+			return $value;
+		}
+		if ( is_string( $value ) ) {
+			if ( mb_strlen( $value ) > 10000 ) {
+				return self::error( 'rdp_invalid_meta_value', __( 'Meta string value must be 10,000 characters or fewer.', 'royal-draft-publisher' ), 422 );
+			}
+			$trimmed = trim( $value );
+			if ( 1 === preg_match( '#^https?://#i', $trimmed ) && false === strpos( $trimmed, "\n" ) && false === strpos( $trimmed, "\r" ) ) {
+				return esc_url_raw( $trimmed, array( 'http', 'https' ) );
+			}
+			return sanitize_textarea_field( $value );
+		}
+		if ( is_array( $value ) ) {
+			if ( count( $value ) > 100 ) {
+				return self::error( 'rdp_invalid_meta_value', __( 'Meta array value must contain 100 items or fewer.', 'royal-draft-publisher' ), 422 );
+			}
+			$is_list = array_keys( $value ) === range( 0, count( $value ) - 1 );
+			$out     = array();
+			foreach ( $value as $k => $v ) {
+				$clean_v = self::sanitize_meta_value( $v, $depth + 1 );
+				if ( is_wp_error( $clean_v ) ) {
+					return $clean_v;
+				}
+				if ( $is_list ) {
+					$out[] = $clean_v;
+				} else {
+					if ( ! is_string( $k ) || ! self::is_valid_meta_key( $k ) ) {
+						return self::error( 'rdp_invalid_meta_value', __( 'Meta object contains an invalid nested key.', 'royal-draft-publisher' ), 422 );
+					}
+					$out[ $k ] = $clean_v;
+				}
+			}
+			return $out;
+		}
+		return self::error( 'rdp_invalid_meta_value', __( 'Meta values must be strings, numbers, booleans, arrays, or null.', 'royal-draft-publisher' ), 422 );
+	}
+
+	private static function read_whitelisted_meta( $post_id, $meta_keys ) {
+		if ( empty( $meta_keys ) ) {
+			return new stdClass();
+		}
+		$out = array();
+		foreach ( $meta_keys as $key ) {
+			if ( metadata_exists( 'post', $post_id, $key ) ) {
+				$val = get_post_meta( $post_id, $key, true );
+			} else {
+				$val = '';
+			}
+			$out[ $key ] = apply_filters( 'rdp_format_meta_value', $val, $key, (int) $post_id );
+		}
+		return $out;
+	}
+
+	private static function parse_meta_fields_param( $request, $settings, $post_id ) {
+		$raw = $request->get_param( 'meta_fields' );
+		if ( null === $raw ) {
+			return null;
+		}
+		if ( ! is_array( $raw ) ) {
+			return self::error( 'rdp_invalid_meta_fields', __( 'meta_fields must be a JSON object mapping allowed meta keys to values.', 'royal-draft-publisher' ), 422 );
+		}
+		if ( empty( $raw ) ) {
+			return array();
+		}
+		// Reject sequential JSON lists such as ["foo", "bar"].
+		if ( array_keys( $raw ) === range( 0, count( $raw ) - 1 ) ) {
+			return self::error( 'rdp_invalid_meta_fields', __( 'meta_fields must be a JSON object mapping allowed meta keys to values.', 'royal-draft-publisher' ), 422 );
+		}
+		$allowed_write = self::active_writable_meta_keys( $settings );
+		$blocked       = self::blocked_meta_keys();
+		$rejected      = array();
+		foreach ( array_keys( $raw ) as $raw_key ) {
+			if ( ! is_string( $raw_key ) || ! self::is_valid_meta_key( $raw_key ) || in_array( $raw_key, $blocked, true ) || ! in_array( $raw_key, $allowed_write, true ) ) {
+				$rejected[] = is_scalar( $raw_key ) ? (string) $raw_key : '(invalid-key)';
+			}
+		}
+		if ( ! empty( $rejected ) ) {
+			return self::error(
+				'rdp_meta_key_not_allowed',
+				__( 'One or more meta_fields keys are not allowed for writing in plugin settings.', 'royal-draft-publisher' ),
+				422,
+				array( 'rejected_keys' => array_values( $rejected ) )
+			);
+		}
+		$sanitized = array();
+		foreach ( $raw as $key => $value ) {
+			$clean = self::sanitize_meta_value( $value );
+			if ( is_wp_error( $clean ) ) {
+				return self::error(
+					$clean->get_error_code(),
+					$clean->get_error_message(),
+					422,
+					array( 'meta_key' => $key )
+				);
+			}
+			$sanitized[ $key ] = apply_filters( 'rdp_sanitize_meta_value', $clean, $key, $value, (int) $post_id );
+		}
+		return $sanitized;
+	}
+
 	private static function post_summary( $post ) {
 		$categories = array();
 		if ( self::post_type_supports_taxonomy( $post->post_type, 'category' ) ) {
@@ -3161,9 +3423,10 @@ final class Royal_Draft_Publisher {
 			}
 			$taxonomies = $tax_map;
 		}
-		$thumbnail_id = (int) get_post_thumbnail_id( $post->ID );
-		$plain        = trim( wp_strip_all_tags( $post->post_content ) );
-		$words        = '' === $plain ? 0 : count( preg_split( '/\s+/u', $plain ) );
+		$thumbnail_id   = (int) get_post_thumbnail_id( $post->ID );
+		$plain          = trim( wp_strip_all_tags( $post->post_content ) );
+		$words          = '' === $plain ? 0 : count( preg_split( '/\s+/u', $plain ) );
+		$read_meta_keys = self::active_readable_meta_keys( self::settings() );
 
 		return array(
 			'id'             => $post->ID,
@@ -3176,6 +3439,7 @@ final class Royal_Draft_Publisher {
 			'categories'     => $categories,
 			'tags'           => $tags,
 			'taxonomies'     => $taxonomies,
+			'meta'           => self::read_whitelisted_meta( $post->ID, $read_meta_keys ),
 			'featured_media' => $thumbnail_id ? self::media_summary( $thumbnail_id ) : null,
 			'seo'            => self::read_seo( $post->ID ),
 			'content_length' => mb_strlen( $post->post_content ),
@@ -3485,6 +3749,84 @@ final class Royal_Draft_Publisher {
 		), 201 );
 	}
 
+	public static function route_items( $request ) {
+		$settings  = self::settings();
+		$post_type = self::resolve_request_post_type( $request, $settings );
+		if ( is_wp_error( $post_type ) ) {
+			return $post_type;
+		}
+		$allowed_read_statuses = array( 'publish', 'draft', 'future', 'pending' );
+		$raw_status            = $request->get_param( 'status' );
+		if ( null === $raw_status || '' === $raw_status ) {
+			$status = 'publish';
+		} elseif ( is_string( $raw_status ) && in_array( $raw_status, $allowed_read_statuses, true ) ) {
+			$status = $raw_status;
+		} else {
+			return self::error(
+				'rdp_invalid_status',
+				__( 'status must be one of: publish, draft, future, pending.', 'royal-draft-publisher' ),
+				422,
+				array( 'allowed_statuses' => $allowed_read_statuses )
+			);
+		}
+		$raw_page = $request->get_param( 'page' );
+		if ( null !== $raw_page && '' !== $raw_page && ( ! is_scalar( $raw_page ) || ! is_numeric( $raw_page ) ) ) {
+			return self::error( 'rdp_invalid_pagination', __( 'page must be a positive integer.', 'royal-draft-publisher' ), 422 );
+		}
+		$page = ( null === $raw_page || '' === $raw_page ) ? 1 : max( 1, absint( $raw_page ) );
+
+		$raw_per_page = $request->get_param( 'per_page' );
+		if ( null !== $raw_per_page && '' !== $raw_per_page && ( ! is_scalar( $raw_per_page ) || ! is_numeric( $raw_per_page ) ) ) {
+			return self::error( 'rdp_invalid_pagination', __( 'per_page must be an integer between 1 and 200.', 'royal-draft-publisher' ), 422 );
+		}
+		$per_page = ( null === $raw_per_page || '' === $raw_per_page ) ? 100 : max( 1, min( 200, absint( $raw_per_page ) ) );
+
+		$query = new WP_Query( array(
+			'post_type'              => $post_type,
+			'post_status'            => $status,
+			'posts_per_page'         => $per_page,
+			'paged'                  => $page,
+			'orderby'                => 'ID',
+			'order'                  => 'ASC',
+			'no_found_rows'          => false,
+			'update_post_meta_cache' => true,
+			'update_post_term_cache' => false,
+			'ignore_sticky_posts'    => true,
+		) );
+
+		$read_meta_keys = self::active_readable_meta_keys( $settings );
+		$items          = array();
+		if ( is_array( $query->posts ) ) {
+			foreach ( $query->posts as $post ) {
+				$thumbnail_id = (int) get_post_thumbnail_id( $post->ID );
+				$thumb_url    = $thumbnail_id ? wp_get_attachment_image_url( $thumbnail_id, 'full' ) : '';
+				$items[]      = array(
+					'id'                 => (int) $post->ID,
+					'post_type'          => $post->post_type,
+					'title'              => $post->post_title,
+					'slug'               => $post->post_name,
+					'status'             => $post->post_status,
+					'link'               => get_permalink( $post ),
+					'edit_link'          => get_edit_post_link( $post->ID, 'raw' ),
+					'featured_media_id'  => $thumbnail_id,
+					'featured_image_url' => is_string( $thumb_url ) ? $thumb_url : '',
+					'meta'               => self::read_whitelisted_meta( $post->ID, $read_meta_keys ),
+				);
+			}
+		}
+
+		self::log( 'list_items', 'success', 0, $post_type . ':p' . $page );
+		return self::ok( array(
+			'items'       => $items,
+			'post_type'   => $post_type,
+			'status'      => $status,
+			'total'       => (int) $query->found_posts,
+			'total_pages' => (int) $query->max_num_pages,
+			'page'        => $page,
+			'per_page'    => $per_page,
+		) );
+	}
+
 	public static function route_get_post( $request ) {
 		$settings           = self::settings();
 		$allowed_post_types = self::active_allowed_post_types( $settings );
@@ -3584,8 +3926,10 @@ final class Royal_Draft_Publisher {
 			);
 		}
 
-		$update   = array( 'ID' => $post->ID, 'post_status' => $target_status );
-		$has_work = ( $target_status !== $post->post_status );
+		$update        = array( 'ID' => $post->ID, 'post_status' => $target_status );
+		$has_work      = ( $target_status !== $post->post_status );
+		$has_non_meta  = $has_work;
+		$slug_provided = null !== $request->get_param( 'slug' );
 
 		if ( null !== $request->get_param( 'title' ) ) {
 			$title = sanitize_text_field( self::str_param( $request, 'title' ) );
@@ -3593,7 +3937,8 @@ final class Royal_Draft_Publisher {
 				return self::error( 'rdp_invalid_title', __( 'Title must be 1-300 characters.', 'royal-draft-publisher' ), 422 );
 			}
 			$update['post_title'] = $title;
-			$has_work = true;
+			$has_work             = true;
+			$has_non_meta         = true;
 		}
 		if ( null !== $request->get_param( 'content' ) ) {
 			$content = self::str_param( $request, 'content' );
@@ -3601,17 +3946,19 @@ final class Royal_Draft_Publisher {
 				return self::error( 'rdp_invalid_content', __( 'Content must be non-empty and under 500,000 characters.', 'royal-draft-publisher' ), 422 );
 			}
 			$update['post_content'] = self::sanitize_content( $content );
-			$has_work = true;
+			$has_work               = true;
+			$has_non_meta           = true;
 		}
 		if ( null !== $request->get_param( 'excerpt' ) ) {
 			$update['post_excerpt'] = sanitize_textarea_field( self::str_param( $request, 'excerpt' ) );
-			$has_work = true;
+			$has_work               = true;
+			$has_non_meta           = true;
 		}
 
 		$final_slug = $post->post_name;
-		if ( null !== $request->get_param( 'slug' ) ) {
-			$final_slug  = self::str_param( $request, 'slug' );
-			$slug_check  = self::validate_slug( $final_slug );
+		if ( $slug_provided ) {
+			$final_slug = self::str_param( $request, 'slug' );
+			$slug_check = self::validate_slug( $final_slug );
 			if ( is_wp_error( $slug_check ) ) {
 				return $slug_check;
 			}
@@ -3625,7 +3972,8 @@ final class Royal_Draft_Publisher {
 				);
 			}
 			$update['post_name'] = $final_slug;
-			$has_work = true;
+			$has_work            = true;
+			$has_non_meta        = true;
 		}
 
 		$supports_categories = self::post_type_supports_taxonomy( $post_type, 'category' );
@@ -3637,7 +3985,8 @@ final class Royal_Draft_Publisher {
 				if ( is_wp_error( $category_ids ) ) {
 					return $category_ids;
 				}
-				$has_work = true;
+				$has_work     = true;
+				$has_non_meta = true;
 			} elseif ( ( is_array( $raw_categories ) && ! empty( $raw_categories ) ) || ! is_array( $raw_categories ) ) {
 				return self::error(
 					'rdp_category_not_supported',
@@ -3657,17 +4006,21 @@ final class Royal_Draft_Publisher {
 			return $resolved_taxonomies;
 		}
 		if ( ! empty( $resolved_taxonomies ) ) {
-			$has_work = true;
+			$has_work     = true;
+			$has_non_meta = true;
 		}
 
 		$featured_provided = null !== $request->get_param( 'featured_media_id' );
 		$final_featured    = $featured_provided ? self::int_param( $request, 'featured_media_id' ) : (int) get_post_thumbnail_id( $post->ID );
-		$featured_check    = self::validate_featured_image( $final_featured, $final_slug );
-		if ( is_wp_error( $featured_check ) ) {
-			return $featured_check;
+		if ( $featured_provided || $slug_provided ) {
+			$featured_check = self::validate_featured_image( $final_featured, $final_slug );
+			if ( is_wp_error( $featured_check ) ) {
+				return $featured_check;
+			}
 		}
 		if ( $featured_provided ) {
-			$has_work = true;
+			$has_work     = true;
+			$has_non_meta = true;
 		}
 
 		$post_date_provided = null !== $request->get_param( 'post_date' );
@@ -3683,6 +4036,7 @@ final class Royal_Draft_Publisher {
 			$update['edit_date']     = true;
 			$effective_date          = $post_date;
 			$has_work                = true;
+			$has_non_meta            = true;
 		}
 		if ( 'future' === $target_status ) {
 			$future_dt = self::validate_future_post_date( $effective_date );
@@ -3693,6 +4047,7 @@ final class Royal_Draft_Publisher {
 				$update['post_date']     = $effective_date;
 				$update['post_date_gmt'] = gmdate( 'Y-m-d H:i:s', $future_dt->getTimestamp() );
 				$update['edit_date']     = true;
+				$has_non_meta            = true;
 			}
 		} elseif ( 'publish' === $target_status && $post_date_provided ) {
 			$pub_dt = DateTimeImmutable::createFromFormat( 'Y-m-d H:i:s', $effective_date, wp_timezone() );
@@ -3709,7 +4064,8 @@ final class Royal_Draft_Publisher {
 		$raw_tags      = $request->get_param( 'tags' );
 		if ( null !== $raw_tags ) {
 			if ( $supports_tags ) {
-				$has_work = true;
+				$has_work     = true;
+				$has_non_meta = true;
 			} elseif ( ( is_array( $raw_tags ) && ! empty( $raw_tags ) ) || ! is_array( $raw_tags ) ) {
 				return self::error(
 					'rdp_tags_not_supported',
@@ -3725,22 +4081,32 @@ final class Royal_Draft_Publisher {
 		}
 		foreach ( array( 'seo_title', 'meta_description', 'focus_keyword' ) as $seo_field ) {
 			if ( null !== $request->get_param( $seo_field ) ) {
-				$has_work = true;
+				$has_work     = true;
+				$has_non_meta = true;
 			}
+		}
+		$meta_updates = self::parse_meta_fields_param( $request, $settings, $post->ID );
+		if ( is_wp_error( $meta_updates ) ) {
+			return $meta_updates;
+		}
+		if ( is_array( $meta_updates ) && ! empty( $meta_updates ) ) {
+			$has_work = true;
 		}
 		if ( ! $has_work ) {
 			return self::error( 'rdp_nothing_to_update', __( 'No updatable fields were provided.', 'royal-draft-publisher' ), 422 );
 		}
 
-		$result = wp_update_post( wp_slash( $update ), true );
-		if ( is_wp_error( $result ) || ! $result ) {
-			return self::error( 'rdp_update_failed', __( 'The post could not be updated.', 'royal-draft-publisher' ), 500 );
-		}
-		if ( $supports_categories && null !== $category_ids ) {
-			wp_set_post_terms( $post->ID, $category_ids, 'category', false );
-		}
-		if ( $supports_tags && null !== $raw_tags ) {
-			wp_set_post_terms( $post->ID, self::resolve_tags( $raw_tags ), 'post_tag', false );
+		if ( $has_non_meta ) {
+			$result = wp_update_post( wp_slash( $update ), true );
+			if ( is_wp_error( $result ) || ! $result ) {
+				return self::error( 'rdp_update_failed', __( 'The post could not be updated.', 'royal-draft-publisher' ), 500 );
+			}
+			if ( $supports_categories && null !== $category_ids ) {
+				wp_set_post_terms( $post->ID, $category_ids, 'category', false );
+			}
+			if ( $supports_tags && null !== $raw_tags ) {
+				wp_set_post_terms( $post->ID, self::resolve_tags( $raw_tags ), 'post_tag', false );
+			}
 		}
 		$update_log_action = 'update_draft';
 		if ( 'publish' === $target_status ) {
@@ -3748,7 +4114,7 @@ final class Royal_Draft_Publisher {
 		} elseif ( 'future' === $target_status ) {
 			$update_log_action = 'update_scheduled';
 		}
-		if ( ! empty( $resolved_taxonomies ) ) {
+		if ( $has_non_meta && ! empty( $resolved_taxonomies ) ) {
 			$taxonomy_apply = self::apply_post_taxonomies( $post->ID, $resolved_taxonomies, false );
 			if ( is_wp_error( $taxonomy_apply ) ) {
 				self::log( $update_log_action, 'taxonomy_error', $post->ID, $final_slug );
@@ -3762,13 +4128,26 @@ final class Royal_Draft_Publisher {
 				delete_post_thumbnail( $post->ID );
 			}
 		}
-		$seo = self::apply_seo( $post->ID, $request );
+		$seo = $has_non_meta ? self::apply_seo( $post->ID, $request ) : array( 'plugin' => self::seo_plugin(), 'written' => array(), 'warning' => null );
+
+		$meta_updated_keys = array();
+		if ( is_array( $meta_updates ) && ! empty( $meta_updates ) ) {
+			foreach ( $meta_updates as $meta_key => $meta_val ) {
+				update_post_meta( $post->ID, $meta_key, wp_slash( $meta_val ) );
+				$meta_updated_keys[] = $meta_key;
+			}
+		}
 
 		self::log( $update_log_action, 'success', $post->ID, $final_slug );
-		return self::ok( array(
+		$response = array(
 			'post' => self::post_summary( get_post( $post->ID ) ),
 			'seo'  => $seo,
-		) );
+		);
+		if ( is_array( $meta_updates ) ) {
+			$response['meta_updated']  = $meta_updated_keys;
+			$response['rejected_keys'] = array();
+		}
+		return self::ok( $response );
 	}
 
 	/* ---------------------------------------------------------------------

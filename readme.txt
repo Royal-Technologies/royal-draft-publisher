@@ -4,7 +4,7 @@ Tags: rest api, draft, publishing, api key
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 26.12.21.3
+Stable tag: 26.12.21.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -49,13 +49,14 @@ Base: `/wp-json/royal-draft/v1/`
 
 Send the key as `X-RDP-API-Key: <key>` or `Authorization: Bearer <key>`.
 
-* `GET /ping` — verify key, site, author, enabled post types (`allowed_post_types`, `post_types`, default `post_type`, `post_type_label`, `post_type_available`, `supports_categories`, `supports_tags`), allowed post statuses (`allowed_statuses`, `default_status`, legacy `post_mode`), API permissions (`allow_create`, `allow_edit`, `allow_edit_published`), allowed custom taxonomies (`allowed_taxonomies`), schedule rule status, SEO plugin, image limit, and hourly rate-limit quota (`rate_limit_per_hour`, `rate_limit_used`, `rate_limit_remaining`, `retry_after_seconds`).
+* `GET /ping` — verify key, site, author, enabled post types (`allowed_post_types`, `post_types`, default `post_type`, `post_type_label`, `post_type_available`, `supports_categories`, `supports_tags`), allowed post statuses (`allowed_statuses`, `default_status`, legacy `post_mode`), API permissions (`allow_create`, `allow_edit`, `allow_edit_published`), allowed custom taxonomies (`allowed_taxonomies`), allowed custom meta keys (`allowed_read_meta_keys`, `allowed_write_meta_keys`), schedule rule status, SEO plugin, image limit, and hourly rate-limit quota (`rate_limit_per_hour`, `rate_limit_used`, `rate_limit_remaining`, `retry_after_seconds`).
 * `GET /categories` — list existing categories.
+* `GET /items?post_type=...&status=publish&page=1&per_page=100` - paginated list of items for an enabled post type (`per_page` max 200, default 100; `status` defaults to `publish`, supports `publish`, `draft`, `future`, `pending`). Returns `items` (`id`, `post_type`, `title`, `slug`, `status`, `link`, `edit_link`, `featured_media_id`, `featured_image_url`, and whitelisted `meta`) plus `total`, `total_pages`, `page`, and `per_page`.
 * `GET /check-slug?slug=...&post_type=...` — check whether a slug is already used within an enabled post type (or across all enabled post types when `post_type` is omitted).
 * `POST /media` — multipart upload, field `file`; optional `alt_text`, `title`, `caption`, `purpose` (`featured` or `inline`), `client_request_id`.
 * `POST /posts` — JSON (requires **Allow creating new items**): `title`, `content`, `slug`, `client_request_id` required (`category_slugs` required when the target post type supports built-in `category`); optional `post_type` (must be enabled in Settings; defaults to the configured Default post type), `status` (`draft`, `future`, or `publish` when enabled in Settings; defaults to Default post status), `post_date` (`Y-m-d H:i:s` in site timezone), `excerpt`, `tags` (when supported), `taxonomies` (object mapping enabled taxonomy slug to array of existing term slugs) or `<taxonomy>_slugs` shortcuts (e.g. `language_slugs`), `featured_media_id`, `seo_title`, `meta_description`, `focus_keyword`.
-* `GET /posts/{id}` — draft/post summary for verification (scoped to enabled post types).
-* `POST /posts/{id}` — update an item of an enabled post type (requires **Allow editing existing items**; updating live `publish` items requires **Allow editing already-published items**), including optional `taxonomies` or `<taxonomy>_slugs` for enabled custom taxonomies (pass `[]` to clear terms for that taxonomy). Changing an item's `post_type` is rejected.
+* `GET /posts/{id}` - draft/post summary for verification (scoped to enabled post types, including whitelisted `meta`).
+* `POST /posts/{id}` - update an item of an enabled post type (requires **Allow editing existing items**; updating live `publish` items requires **Allow editing already-published items**), including optional `taxonomies` or `<taxonomy>_slugs` for enabled custom taxonomies (pass `[]` to clear terms for that taxonomy) and optional `meta_fields` object containing only whitelisted writable meta keys (non-whitelisted or blocked keys are rejected atomically with HTTP `422` and `rejected_keys`). Changing an item's `post_type` is rejected. Booleans passed in `meta_fields` are stored as `'1'` / `'0'`. Developers can extend or lock down meta access using `rdp_allowed_read_meta_keys`, `rdp_allowed_write_meta_keys`, `rdp_blocked_meta_keys`, `rdp_sanitize_meta_value`, and `rdp_format_meta_value`.
 
 `client_request_id` makes retries safe: repeating a create request with the same ID returns the original draft instead of creating a duplicate.
 
@@ -78,6 +79,13 @@ The API only works over HTTPS. Make sure the site URL uses https:// and the cert
 An image with the exact same filename already exists. The plugin never renames uploads silently, so featured image filenames stay exactly equal to the post slug.
 
 == Changelog ==
+
+= 26.12.21.4 =
+* Feature: Added paginated `GET /items` endpoint (`post_type`, `status`, `page`, `per_page` max 200, default 100) scoped to enabled post types, ordered deterministically by ID ascending, returning `id`, `post_type`, `title`, `slug`, `status`, `link`, `edit_link`, `featured_media_id`, `featured_image_url`, and whitelisted `meta` plus `total`, `total_pages`, `page`, and `per_page`.
+* Feature: Added generic opt-in **Allowed custom meta keys** settings (**Readable meta keys** and **Writable meta keys**, both empty by default) with WordPress filter hooks (`rdp_allowed_read_meta_keys`, `rdp_allowed_write_meta_keys`, `rdp_blocked_meta_keys`, `rdp_sanitize_meta_value`, `rdp_format_meta_value`). Core WordPress, plugin internal, and SEO keys are always blocked.
+* Feature: Extended `POST /posts/{id}` to accept a `meta_fields` object for whitelisted writable keys (rejecting any non-whitelisted or blocked key atomically with HTTP `422` and `rejected_keys`), exposed whitelisted `meta` in post summaries (including `GET /posts/{id}`), and exposed configured meta key names in `GET /ping`.
+* Fix: `POST /posts/{id}` now checks featured image filename matching only when `featured_media_id` or `slug` is being changed, so updating `meta_fields` or `excerpt` on legacy published items no longer fails on unrelated existing thumbnails. Meta-only updates also skip unnecessary `wp_update_post()` calls.
+* Improvement: Added `GET /items` to the `Active Scope & Routes` sidebar reference card.
 
 = 26.12.21.3 =
 * Improvement: Redesigned the Settings > Royal Draft Publisher layout with an asymmetric 2-column grid, a sticky right sidebar (`API Key & Endpoint` + a new live `Active Scope & Routes` summary card with endpoint cheat-sheet), compact 2-column scrollable grids for Allowed post types and Allowed custom taxonomies, a 3-column status grid, and paired rows for Default post type/status and image/rate limits.
