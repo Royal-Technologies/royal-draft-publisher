@@ -4,7 +4,7 @@
  * Plugin URI:        https://github.com/Royal-Technologies/royal-draft-publisher
  * Update URI:        https://github.com/Royal-Technologies/royal-draft-publisher
  * Description:       Private REST API for creating and editing WordPress posts (draft, scheduled, or published when enabled) and uploading featured images with a scoped API key. No delete endpoint.
- * Version:           26.12.21.4
+ * Version:           26.12.24
  * Author:            Royal Technologies
  * Author URI:        https://www.royaltechbd.com/
  * License:           GPL-2.0-or-later
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'RDP_VERSION', '26.12.21.4' );
+define( 'RDP_VERSION', '26.12.24' );
 define( 'RDP_FILE', __FILE__ );
 define( 'RDP_OPTION', 'rdp_settings' );
 define( 'RDP_LOG_OPTION', 'rdp_log' );
@@ -4173,3 +4173,8 @@ final class Royal_Draft_Publisher {
 
 register_activation_hook( __FILE__, array( 'Royal_Draft_Publisher', 'activate' ) );
 Royal_Draft_Publisher::init();
+
+// Royal Hub About Page
+if (is_admin() && file_exists(__DIR__ . '/includes/royal-hub/register-about.php')) {
+    require_once __DIR__ . '/includes/royal-hub/register-about.php';
+}

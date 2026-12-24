@@ -1,11 +1,11 @@
 {
-    "version": "26.12.21.4",
+    "version": "26.12.24",
     "homepage": "https://github.com/Royal-Technologies/royal-draft-publisher",
     "download_url": "https://github.com/Royal-Technologies/royal-draft-publisher/releases/latest/download/royal-draft-publisher.zip",
     "requires": "6.0",
     "tested": "7.1",
     "requires_php": "7.4",
-    "last_updated": "2026-12-21",
+    "last_updated": "2026-12-24",
     "icons": {
         "1x": "https://raw.githubusercontent.com/Royal-Technologies/royal-draft-publisher/main/assets/images/icon-128x128.png",
         "2x": "https://raw.githubusercontent.com/Royal-Technologies/royal-draft-publisher/main/assets/images/icon-256x256.png",
