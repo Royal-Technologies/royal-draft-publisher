@@ -4,7 +4,7 @@ Tags: rest api, draft, publishing, api key
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 26.12.24
+Stable tag: 26.12.25
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -79,6 +79,9 @@ The API only works over HTTPS. Make sure the site URL uses https:// and the cert
 An image with the exact same filename already exists. The plugin never renames uploads silently, so featured image filenames stay exactly equal to the post slug.
 
 == Changelog ==
+
+= 26.12.25 =
+* Improvement: Moved the About page from a separate Settings submenu (`royal-draft-publisher-about`) into an **About** tab inside **Settings > Royal Draft Publisher** (`options-general.php?page=royal-draft-publisher&tab=about`), updated the Plugins list `About` action link accordingly, and switched the About view to use the dynamic `RDP_VERSION` constant.
 
 = 26.12.24 =
 * Improvement: Updated About page to use the centralized Royal Hub Showcase client with 24h caching, offline fallback, live stats (26+ plugins, 13+ Laravel suites), promo banner support, and updated brand hero layout.

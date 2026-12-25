@@ -102,7 +102,7 @@ if (!class_exists('Royal_Hub_About')) {
             .rhub-pill.inactive{background:#fee2e2;color:#b91c1c}
             .rhub-pill.free{background:#dbeafe;color:#1d4ed8}.rhub-pill.pro{background:#ede9fe;color:#6d28d9}
             .rhub-plugin-link{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;margin-top:14px;padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.24);color:#fff;font-weight:700;font-size:12.5px;text-decoration:none}
-            .rhub-plugin-link:hover{background:#fff;color:#073b2c}
+            .rhub-plugin-link:hover,.rhub-plugin-link:focus{background:#fff;color:#073b2c!important;text-decoration:none}
             .rhub-promo{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;border-radius:16px;padding:16px 20px;background:linear-gradient(120deg,#0f172a 0%,#0b5a45 100%);color:#f8fafc;border:1px solid rgba(52,211,153,.35);box-shadow:0 10px 28px rgba(7,46,34,.16)}
             .rhub-promo-main{flex:1;min-width:220px}
             .rhub-promo-badge{display:inline-block;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;padding:3px 9px;border-radius:999px;background:rgba(52,211,153,.22);color:#a7f3d0;margin-bottom:6px}
@@ -237,13 +237,13 @@ if (!class_exists('Royal_Hub_About')) {
             $support_short = !empty($contact['support_hours_short']) ? $contact['support_hours_short'] : 'Sat–Thu, 10am–6pm';
 
             $plugins_lbl   = !empty($hub['meta']['plugins_count_label']) ? $hub['meta']['plugins_count_label'] : '26+';
-            $softwares_lbl = !empty($hub['meta']['softwares_count_label']) ? $hub['meta']['softwares_count_label'] : '13+';
+            $softwares_lbl = !empty($hub['meta']['softwares_count_label']) ? $hub['meta']['softwares_count_label'] : '14+';
 
             $stats = !empty($hub['stats']) ? $hub['stats'] : [
                 ['num' => max(1, (int) date('Y') - $est_year) . '+', 'label' => 'Years Experience'],
                 ['num' => '500+', 'label' => 'Satisfied Clients'],
                 ['num' => '26+',  'label' => 'WordPress Plugins'],
-                ['num' => '13+',  'label' => 'Laravel Software Suites'],
+                ['num' => '14+',  'label' => 'Laravel Software Suites'],
             ];
 
             $services = !empty($hub['services']) ? $hub['services'] : [

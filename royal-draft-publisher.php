@@ -4,7 +4,7 @@
  * Plugin URI:        https://github.com/Royal-Technologies/royal-draft-publisher
  * Update URI:        https://github.com/Royal-Technologies/royal-draft-publisher
  * Description:       Private REST API for creating and editing WordPress posts (draft, scheduled, or published when enabled) and uploading featured images with a scoped API key. No delete endpoint.
- * Version:           26.12.24
+ * Version:           26.12.25
  * Author:            Royal Technologies
  * Author URI:        https://www.royaltechbd.com/
  * License:           GPL-2.0-or-later
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'RDP_VERSION', '26.12.24' );
+define( 'RDP_VERSION', '26.12.25' );
 define( 'RDP_FILE', __FILE__ );
 define( 'RDP_OPTION', 'rdp_settings' );
 define( 'RDP_LOG_OPTION', 'rdp_log' );
@@ -573,8 +573,10 @@ final class Royal_Draft_Publisher {
 	}
 
 	public static function settings_link( $links ) {
-		$url = admin_url( 'options-general.php?page=royal-draft-publisher' );
-		array_unshift( $links, '<a href="' . esc_url( $url ) . '">' . esc_html__( 'Settings', 'royal-draft-publisher' ) . '</a>' );
+		$settings_url = admin_url( 'options-general.php?page=royal-draft-publisher' );
+		$about_url    = admin_url( 'options-general.php?page=royal-draft-publisher&tab=about' );
+		array_unshift( $links, '<a href="' . esc_url( $settings_url ) . '">' . esc_html__( 'Settings', 'royal-draft-publisher' ) . '</a>' );
+		$links[] = '<a href="' . esc_url( $about_url ) . '">' . esc_html__( 'About', 'royal-draft-publisher' ) . '</a>';
 		return $links;
 	}
 
@@ -888,7 +890,13 @@ final class Royal_Draft_Publisher {
 		$active_taxonomies    = self::active_allowed_taxonomies( $settings, $tax_target_types );
 		$saved_read_meta      = self::parse_meta_keys_input( isset( $settings['allowed_read_meta_keys'] ) ? $settings['allowed_read_meta_keys'] : array() );
 		$saved_write_meta     = self::parse_meta_keys_input( isset( $settings['allowed_write_meta_keys'] ) ? $settings['allowed_write_meta_keys'] : array() );
-		$warn_notices         = array( 'badposttype', 'badstatus', 'nopermission', 'noauthor', 'nopublishcap', 'badschedule', 'nokey' );
+		$active_tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'settings'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display-only tab selection.
+		if ( ! in_array( $active_tab, array( 'settings', 'about' ), true ) ) {
+			$active_tab = 'settings';
+		}
+		$settings_tab_url = admin_url( 'options-general.php?page=royal-draft-publisher' );
+		$about_tab_url    = admin_url( 'options-general.php?page=royal-draft-publisher&tab=about' );
+		$warn_notices     = array( 'badposttype', 'badstatus', 'nopermission', 'noauthor', 'nopublishcap', 'badschedule', 'nokey' );
 		?>
 		<div class="wrap rdp-wrap">
 			<div class="rdp-hero">
@@ -931,6 +939,56 @@ final class Royal_Draft_Publisher {
 					</div>
 				</div>
 			</div>
+
+			<nav class="rdp-tabs" aria-label="<?php esc_attr_e( 'Royal Draft Publisher sections', 'royal-draft-publisher' ); ?>">
+				<a href="<?php echo esc_url( $settings_tab_url ); ?>" class="rdp-tab <?php echo 'settings' === $active_tab ? 'rdp-tab--active' : ''; ?>" <?php echo 'settings' === $active_tab ? 'aria-current="page"' : ''; ?>>
+					<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+					</svg>
+					<span><?php esc_html_e( 'Settings', 'royal-draft-publisher' ); ?></span>
+				</a>
+				<a href="<?php echo esc_url( $about_tab_url ); ?>" class="rdp-tab <?php echo 'about' === $active_tab ? 'rdp-tab--active' : ''; ?>" <?php echo 'about' === $active_tab ? 'aria-current="page"' : ''; ?>>
+					<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
+					</svg>
+					<span><?php esc_html_e( 'About', 'royal-draft-publisher' ); ?></span>
+				</a>
+			</nav>
+
+			<?php if ( 'about' === $active_tab ) : ?>
+				<div class="rdp-about-wrap">
+					<?php
+					$hub_client_file = RDP_PATH . 'includes/royal-hub/class-royal-hub-client.php';
+					$hub_about_file  = RDP_PATH . 'includes/royal-hub/class-royal-hub-about.php';
+					if ( file_exists( $hub_client_file ) && file_exists( $hub_about_file ) ) {
+						require_once $hub_client_file;
+						require_once $hub_about_file;
+						if ( class_exists( 'Royal_Hub_About' ) ) {
+							Royal_Hub_About::render(
+								array(
+									'slug'       => 'royal-draft-publisher',
+									'name'       => __( 'Royal Draft Publisher', 'royal-draft-publisher' ),
+									'version'    => RDP_VERSION,
+									'logo_url'   => RDP_URL . 'includes/royal-hub/royal-logo.png',
+									'plugin_url' => 'https://www.royaltechbd.com/plugins/',
+									'license'    => 'free',
+								)
+							);
+						}
+					} else {
+						?>
+						<div class="rdp-inline-notice rdp-inline-notice--warn">
+							<?php esc_html_e( 'About content files are missing.', 'royal-draft-publisher' ); ?>
+						</div>
+						<?php
+					}
+					?>
+				</div>
+			</div>
+			<?php
+			return;
+			endif;
+			?>
 
 			<?php if ( '' !== $notice && '' !== self::notice_text( $notice ) ) : ?>
 				<div class="rdp-inline-notice <?php echo in_array( $notice, $warn_notices, true ) ? 'rdp-inline-notice--warn' : ''; ?>">
@@ -4173,8 +4231,3 @@ final class Royal_Draft_Publisher {
 
 register_activation_hook( __FILE__, array( 'Royal_Draft_Publisher', 'activate' ) );
 Royal_Draft_Publisher::init();
-
-// Royal Hub About Page
-if (is_admin() && file_exists(__DIR__ . '/includes/royal-hub/register-about.php')) {
-    require_once __DIR__ . '/includes/royal-hub/register-about.php';
-}
