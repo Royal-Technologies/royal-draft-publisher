@@ -1310,6 +1310,21 @@
 	color: #ffffff;
 }
 
+.rdp-tab-panel {
+	animation: rdpTabFadeIn 0.16s ease;
+}
+
+@keyframes rdpTabFadeIn {
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
 /* Dashboard KPI Stat Cards */
 .rdp-dash-stats {
 	display: grid;

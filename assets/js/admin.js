@@ -12,6 +12,88 @@
 		hasKey: Boolean(rdpAdmin.hasKey)
 	};
 
+	// Instant client-side tab switching with URL sync and no-JS fallback.
+	var tabLinks = Array.prototype.slice.call(document.querySelectorAll('.rdp-tabs .rdp-tab[data-tab]'));
+	var tabPanels = Array.prototype.slice.call(document.querySelectorAll('.rdp-tab-panel[data-tab-panel]'));
+	var validTabs = ['dashboard', 'settings', 'activity', 'about'];
+
+	function tabFromLocation() {
+		try {
+			var params = new URLSearchParams(window.location.search);
+			var tab = params.get('tab') || 'dashboard';
+			return validTabs.indexOf(tab) !== -1 ? tab : 'dashboard';
+		} catch (err) {
+			return 'dashboard';
+		}
+	}
+
+	function activateTab(tabKey, pushUrl) {
+		if (!tabLinks.length || !tabPanels.length) {
+			return;
+		}
+		var target = validTabs.indexOf(tabKey) !== -1 ? tabKey : 'dashboard';
+		var targetHref = '';
+
+		tabLinks.forEach(function (link) {
+			var isActive = link.dataset.tab === target;
+			link.classList.toggle('rdp-tab--active', isActive);
+			link.setAttribute('aria-selected', isActive ? 'true' : 'false');
+			if (isActive) {
+				link.setAttribute('aria-current', 'page');
+				targetHref = link.getAttribute('href') || '';
+			} else {
+				link.removeAttribute('aria-current');
+			}
+		});
+
+		tabPanels.forEach(function (panel) {
+			panel.hidden = panel.dataset.tabPanel !== target;
+		});
+
+		if (pushUrl && targetHref && window.history && typeof window.history.pushState === 'function') {
+			window.history.pushState({ rdpTab: target }, '', targetHref);
+		}
+	}
+
+	function isPlainClick(e) {
+		return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+	}
+
+	if (tabLinks.length && tabPanels.length) {
+		tabLinks.forEach(function (link) {
+			link.addEventListener('click', function (e) {
+				if (!isPlainClick(e)) {
+					return;
+				}
+				e.preventDefault();
+				var tabKey = link.dataset.tab || 'dashboard';
+				if (tabFromLocation() !== tabKey) {
+					activateTab(tabKey, true);
+				} else {
+					activateTab(tabKey, false);
+				}
+			});
+		});
+
+		document.querySelectorAll('[data-switch-tab]').forEach(function (trigger) {
+			trigger.addEventListener('click', function (e) {
+				if (!isPlainClick(e)) {
+					return;
+				}
+				var tabKey = trigger.dataset.switchTab || '';
+				if (validTabs.indexOf(tabKey) !== -1) {
+					e.preventDefault();
+					activateTab(tabKey, true);
+					window.scrollTo({ top: 0, behavior: 'smooth' });
+				}
+			});
+		});
+
+		window.addEventListener('popstate', function () {
+			activateTab(tabFromLocation(), false);
+		});
+	}
+
 	var form = document.getElementById('rdp-settings-form');
 	var enabledInput = document.getElementById('rdp-enabled');
 	var authorSelect = document.getElementById('rdp-author');

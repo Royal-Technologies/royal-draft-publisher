@@ -4,7 +4,7 @@ Tags: rest api, draft, publishing, api key
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 26.12.26
+Stable tag: 26.12.26.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -79,6 +79,9 @@ The API only works over HTTPS. Make sure the site URL uses https:// and the cert
 An image with the exact same filename already exists. The plugin never renames uploads silently, so featured image filenames stay exactly equal to the post slug.
 
 == Changelog ==
+
+= 26.12.26.1 =
+* Improvement: Enabled instant client-side tab switching across **Dashboard**, **Settings**, **Activity**, and **About** without full page reloads, synced with browser history/URL (`history.pushState` + Back/Forward support) while keeping direct links and no-JS fallback intact.
 
 = 26.12.26 =
 * Feature: Added a new default **Dashboard** tab (`options-general.php?page=royal-draft-publisher`) with live KPI stat cards (API Status, Hourly Quota, Managed Content, Activity Health), dependency-free SVG charts (7-day API Activity stacked bar chart and Content by Status donut chart), Top API Actions bars, Content by Post Type breakdown table, Recent Activity preview, and Environment & Scope snapshot.
