@@ -4,7 +4,7 @@ Tags: rest api, draft, publishing, api key
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 26.12.25
+Stable tag: 26.12.26
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -79,6 +79,11 @@ The API only works over HTTPS. Make sure the site URL uses https:// and the cert
 An image with the exact same filename already exists. The plugin never renames uploads silently, so featured image filenames stay exactly equal to the post slug.
 
 == Changelog ==
+
+= 26.12.26 =
+* Feature: Added a new default **Dashboard** tab (`options-general.php?page=royal-draft-publisher`) with live KPI stat cards (API Status, Hourly Quota, Managed Content, Activity Health), dependency-free SVG charts (7-day API Activity stacked bar chart and Content by Status donut chart), Top API Actions bars, Content by Post Type breakdown table, Recent Activity preview, and Environment & Scope snapshot.
+* Improvement: Moved the API Activity log into a dedicated **Activity** tab (`?page=royal-draft-publisher&tab=activity`) displaying up to 50 logged events with client-side result-filter pills (All, Success, Warnings, Invalid Key), search box, live count badge on the tab, and clear log control.
+* Improvement: Updated Plugins list action links to include `Dashboard`, `Settings` (`&tab=settings`), and `About` (`&tab=about`), and updated log-clear redirects to return to the Activity tab.
 
 = 26.12.25 =
 * Improvement: Moved the About page from a separate Settings submenu (`royal-draft-publisher-about`) into an **About** tab inside **Settings > Royal Draft Publisher** (`options-general.php?page=royal-draft-publisher&tab=about`), updated the Plugins list `About` action link accordingly, and switched the About view to use the dynamic `RDP_VERSION` constant.

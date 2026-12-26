@@ -74,8 +74,17 @@
 	var keyPanel = document.getElementById('rdp-key-panel');
 	var logBody = document.getElementById('rdp-log-tbody');
 	var logEmpty = document.getElementById('rdp-log-empty');
+	var logFilterEmpty = document.getElementById('rdp-log-filter-empty');
 	var logTableWrap = document.getElementById('rdp-log-table-wrap');
+	var logToolbar = document.getElementById('rdp-activity-toolbar');
+	var logSearch = document.getElementById('rdp-log-search');
+	var logCountAll = document.getElementById('rdp-log-count-all');
+	var logCountSuccess = document.getElementById('rdp-log-count-success');
+	var logCountWarning = document.getElementById('rdp-log-count-warning');
+	var logCountError = document.getElementById('rdp-log-count-error');
+	var tabActivityCount = document.getElementById('rdp-tab-activity-count');
 	var clearLogBtn = document.getElementById('rdp-clear-log-btn');
+	var activeLogFilter = 'all';
 
 	function hasSwal() {
 		return typeof Swal !== 'undefined';
@@ -789,16 +798,99 @@
 		return 'rdp-badge rdp-badge--warn';
 	}
 
-	function renderLogRows(entries) {
+	function resultGroupFor(result) {
+		if (result === 'success') {
+			return 'success';
+		}
+		if (result === 'invalid_key') {
+			return 'invalid_key';
+		}
+		return 'warning';
+	}
+
+	function applyLogFilters() {
 		if (!logBody) {
 			return;
+		}
+		var rows = logBody.querySelectorAll('tr');
+		if (!rows.length) {
+			if (logFilterEmpty) {
+				logFilterEmpty.hidden = true;
+			}
+			return;
+		}
+		var q = logSearch ? logSearch.value.trim().toLowerCase() : '';
+		var visible = 0;
+		rows.forEach(function (tr) {
+			var grp = tr.dataset.resultGroup || 'warning';
+			var hay = (tr.dataset.search || tr.textContent || '').toLowerCase();
+			var matchGroup = activeLogFilter === 'all' || grp === activeLogFilter;
+			var matchQuery = !q || hay.indexOf(q) !== -1;
+			var show = matchGroup && matchQuery;
+			tr.hidden = !show;
+			if (show) {
+				visible += 1;
+			}
+		});
+		if (logFilterEmpty) {
+			logFilterEmpty.hidden = visible > 0;
+		}
+		if (logTableWrap) {
+			logTableWrap.hidden = visible === 0;
+		}
+	}
+
+	function renderLogRows(entries) {
+		if (tabActivityCount) {
+			if (entries.length) {
+				tabActivityCount.textContent = String(entries.length);
+				tabActivityCount.hidden = false;
+			} else {
+				tabActivityCount.textContent = '0';
+				tabActivityCount.hidden = true;
+			}
+		}
+		if (!logBody) {
+			return;
+		}
+		var countAll = entries.length;
+		var countOk = 0;
+		var countWarn = 0;
+		var countErr = 0;
+		entries.slice(0, 50).forEach(function (entry) {
+			var g = resultGroupFor(entry.result || '');
+			if (g === 'success') {
+				countOk += 1;
+			} else if (g === 'invalid_key') {
+				countErr += 1;
+			} else {
+				countWarn += 1;
+			}
+		});
+		if (logCountAll) {
+			logCountAll.textContent = String(countAll);
+		}
+		if (logCountSuccess) {
+			logCountSuccess.textContent = String(countOk);
+		}
+		if (logCountWarning) {
+			logCountWarning.textContent = String(countWarn);
+		}
+		if (logCountError) {
+			logCountError.textContent = String(countErr);
 		}
 		if (!entries.length) {
 			if (logEmpty) {
 				logEmpty.hidden = false;
 			}
+			if (logFilterEmpty) {
+				logFilterEmpty.hidden = true;
+			}
 			if (logTableWrap) {
 				logTableWrap.hidden = true;
+			}
+			if (logToolbar) {
+				logToolbar.hidden = true;
 			}
 			if (clearLogBtn) {
 				clearLogBtn.hidden = true;
@@ -809,6 +901,9 @@
 		if (logEmpty) {
 			logEmpty.hidden = true;
 		}
+		if (logToolbar) {
+			logToolbar.hidden = false;
+		}
 		if (logTableWrap) {
 			logTableWrap.hidden = false;
 		}
@@ -817,29 +912,35 @@
 		}
 
 		logBody.textContent = '';
-		entries.slice(0, 20).forEach(function (entry) {
+		entries.slice(0, 50).forEach(function (entry) {
 			var tr = document.createElement('tr');
+			var resVal = entry.result || '';
+			var actVal = entry.action || '';
+			var objVal = entry.object_id ? '#' + String(entry.object_id) : '';
+			var slugVal = entry.slug || '';
+			tr.dataset.resultGroup = resultGroupFor(resVal);
+			tr.dataset.search = (actVal + ' ' + resVal + ' ' + slugVal + ' ' + objVal).toLowerCase();
 
 			var tdTime = document.createElement('td');
 			tdTime.className = 'rdp-mono';
 			tdTime.textContent = entry.time || '';
 
 			var tdAction = document.createElement('td');
-			tdAction.textContent = entry.action || '';
+			tdAction.textContent = actVal;
 
 			var tdResult = document.createElement('td');
 			var span = document.createElement('span');
-			span.className = badgeClassForResult(entry.result || '');
-			span.textContent = entry.result || '';
+			span.className = badgeClassForResult(resVal);
+			span.textContent = resVal;
 			tdResult.appendChild(span);
 
 			var tdObj = document.createElement('td');
 			tdObj.className = 'rdp-mono';
-			tdObj.textContent = entry.object_id ? '#' + String(entry.object_id) : '—';
+			tdObj.textContent = objVal || '—';
 
 			var tdSlug = document.createElement('td');
 			tdSlug.className = 'rdp-mono';
-			tdSlug.textContent = entry.slug || '—';
+			tdSlug.textContent = slugVal || '—';
 
 			tr.appendChild(tdTime);
 			tr.appendChild(tdAction);
@@ -848,6 +949,7 @@
 			tr.appendChild(tdSlug);
 			logBody.appendChild(tr);
 		});
+		applyLogFilters();
 	}
 
 	function showGeneratedKeyModal(key, apiBase) {
@@ -1381,6 +1483,22 @@
 		}).finally(function () {
 			setBtnLoading(clearLogBtn, false, '', orig);
 		});
+	}
+
+	if (logToolbar) {
+		logToolbar.querySelectorAll('.rdp-filter-pill').forEach(function (btn) {
+			btn.addEventListener('click', function () {
+				activeLogFilter = btn.dataset.filter || 'all';
+				logToolbar.querySelectorAll('.rdp-filter-pill').forEach(function (other) {
+					other.classList.toggle('rdp-filter-pill--active', other === btn);
+				});
+				applyLogFilters();
+			});
+		});
+	}
+
+	if (logSearch) {
+		logSearch.addEventListener('input', applyLogFilters);
 	}
 
 	if (clearLogBtn) {

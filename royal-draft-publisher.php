@@ -4,7 +4,7 @@
  * Plugin URI:        https://github.com/Royal-Technologies/royal-draft-publisher
  * Update URI:        https://github.com/Royal-Technologies/royal-draft-publisher
  * Description:       Private REST API for creating and editing WordPress posts (draft, scheduled, or published when enabled) and uploading featured images with a scoped API key. No delete endpoint.
- * Version:           26.12.25
+ * Version:           26.12.26
  * Author:            Royal Technologies
  * Author URI:        https://www.royaltechbd.com/
  * License:           GPL-2.0-or-later
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'RDP_VERSION', '26.12.25' );
+define( 'RDP_VERSION', '26.12.26' );
 define( 'RDP_FILE', __FILE__ );
 define( 'RDP_OPTION', 'rdp_settings' );
 define( 'RDP_LOG_OPTION', 'rdp_log' );
@@ -573,9 +573,14 @@ final class Royal_Draft_Publisher {
 	}
 
 	public static function settings_link( $links ) {
-		$settings_url = admin_url( 'options-general.php?page=royal-draft-publisher' );
-		$about_url    = admin_url( 'options-general.php?page=royal-draft-publisher&tab=about' );
-		array_unshift( $links, '<a href="' . esc_url( $settings_url ) . '">' . esc_html__( 'Settings', 'royal-draft-publisher' ) . '</a>' );
+		$dashboard_url = admin_url( 'options-general.php?page=royal-draft-publisher' );
+		$settings_url  = admin_url( 'options-general.php?page=royal-draft-publisher&tab=settings' );
+		$about_url     = admin_url( 'options-general.php?page=royal-draft-publisher&tab=about' );
+		array_unshift(
+			$links,
+			'<a href="' . esc_url( $dashboard_url ) . '">' . esc_html__( 'Dashboard', 'royal-draft-publisher' ) . '</a>',
+			'<a href="' . esc_url( $settings_url ) . '">' . esc_html__( 'Settings', 'royal-draft-publisher' ) . '</a>'
+		);
 		$links[] = '<a href="' . esc_url( $about_url ) . '">' . esc_html__( 'About', 'royal-draft-publisher' ) . '</a>';
 		return $links;
 	}
@@ -811,10 +816,728 @@ final class Royal_Draft_Publisher {
 				'allowed_read_meta_keys'  => self::parse_meta_keys_input( isset( $settings['allowed_read_meta_keys'] ) ? $settings['allowed_read_meta_keys'] : array() ),
 				'allowed_write_meta_keys' => self::parse_meta_keys_input( isset( $settings['allowed_write_meta_keys'] ) ? $settings['allowed_write_meta_keys'] : array() ),
 				'api_base'                => rest_url( RDP_NAMESPACE ),
-				'log'                    => array_slice( self::log_entries(), 0, 20 ),
+				'log'                    => array_slice( self::log_entries(), 0, 50 ),
 			),
 			$extra
 		);
+	}
+
+	private static function action_label( $action ) {
+		$labels = array(
+			'create_draft'     => __( 'Create Draft', 'royal-draft-publisher' ),
+			'create_scheduled' => __( 'Create Scheduled', 'royal-draft-publisher' ),
+			'create_published' => __( 'Create Published', 'royal-draft-publisher' ),
+			'update_draft'     => __( 'Update Draft', 'royal-draft-publisher' ),
+			'update_scheduled' => __( 'Update Scheduled', 'royal-draft-publisher' ),
+			'update_published' => __( 'Update Published', 'royal-draft-publisher' ),
+			'upload_media'     => __( 'Upload Media', 'royal-draft-publisher' ),
+			'list_items'       => __( 'List Items', 'royal-draft-publisher' ),
+			'generate_key'     => __( 'Generate Key', 'royal-draft-publisher' ),
+			'revoke_key'       => __( 'Delete Key', 'royal-draft-publisher' ),
+			'reset_rate_limit' => __( 'Reset Quota', 'royal-draft-publisher' ),
+			'auth'             => __( 'Auth Failure', 'royal-draft-publisher' ),
+		);
+		$key = sanitize_key( (string) $action );
+		if ( isset( $labels[ $key ] ) ) {
+			return $labels[ $key ];
+		}
+		return self::english_label_from_slug( $key );
+	}
+
+	private static function dashboard_stats( $settings, $log, $rate_limit, $allowed_post_types, $allowed_statuses ) {
+		$tz = wp_timezone();
+
+		// 1. Content counts across enabled post types.
+		$draft_total   = 0;
+		$future_total  = 0;
+		$publish_total = 0;
+		$by_post_type  = array();
+
+		foreach ( $allowed_post_types as $pt_slug ) {
+			$counts  = wp_count_posts( $pt_slug );
+			$draft   = ( is_object( $counts ) && isset( $counts->draft ) ) ? (int) $counts->draft : 0;
+			$future  = ( is_object( $counts ) && isset( $counts->future ) ) ? (int) $counts->future : 0;
+			$publish = ( is_object( $counts ) && isset( $counts->publish ) ) ? (int) $counts->publish : 0;
+			$sum     = $draft + $future + $publish;
+
+			$draft_total   += $draft;
+			$future_total  += $future;
+			$publish_total += $publish;
+
+			$by_post_type[] = array(
+				'slug'    => $pt_slug,
+				'label'   => self::post_type_label( $pt_slug ),
+				'draft'   => $draft,
+				'future'  => $future,
+				'publish' => $publish,
+				'total'   => $sum,
+			);
+		}
+		$content_total = $draft_total + $future_total + $publish_total;
+
+		// 2. Last 7 days buckets in site timezone.
+		$today = new DateTimeImmutable( 'today', $tz );
+		$days  = array();
+		for ( $i = 6; $i >= 0; $i-- ) {
+			$d    = $today->modify( '-' . $i . ' days' );
+			$ymd  = $d->format( 'Y-m-d' );
+			$days[ $ymd ] = array(
+				'date'    => $ymd,
+				'label'   => $d->format( 'D' ),
+				'short'   => $d->format( 'M j' ),
+				'success' => 0,
+				'other'   => 0,
+				'total'   => 0,
+			);
+		}
+
+		// 3. Log stats.
+		$log_total     = count( $log );
+		$log_success   = 0;
+		$log_warnings  = 0;
+		$log_errors    = 0;
+		$action_counts = array();
+
+		foreach ( $log as $entry ) {
+			$result = isset( $entry['result'] ) ? sanitize_key( (string) $entry['result'] ) : '';
+			$action = isset( $entry['action'] ) ? sanitize_key( (string) $entry['action'] ) : 'unknown';
+			$time   = isset( $entry['time'] ) ? (string) $entry['time'] : '';
+			$ymd    = substr( $time, 0, 10 );
+
+			if ( 'success' === $result ) {
+				++$log_success;
+			} elseif ( 'invalid_key' === $result ) {
+				++$log_errors;
+			} else {
+				++$log_warnings;
+			}
+
+			if ( ! isset( $action_counts[ $action ] ) ) {
+				$action_counts[ $action ] = 0;
+			}
+			++$action_counts[ $action ];
+
+			if ( isset( $days[ $ymd ] ) ) {
+				if ( 'success' === $result ) {
+					++$days[ $ymd ]['success'];
+				} else {
+					++$days[ $ymd ]['other'];
+				}
+				++$days[ $ymd ]['total'];
+			}
+		}
+
+		arsort( $action_counts );
+		$success_rate = $log_total > 0 ? (int) round( ( $log_success / $log_total ) * 100 ) : null;
+		$quota_limit  = max( 1, (int) $rate_limit['limit'] );
+		$quota_used   = (int) $rate_limit['used'];
+		$quota_pct    = min( 100, (int) round( ( $quota_used / $quota_limit ) * 100 ) );
+		$author_obj   = ! empty( $settings['author_id'] ) ? get_userdata( (int) $settings['author_id'] ) : false;
+		$author_name  = $author_obj ? $author_obj->display_name : __( 'Not set', 'royal-draft-publisher' );
+
+		$max_day_total = 0;
+		foreach ( $days as $day ) {
+			if ( $day['total'] > $max_day_total ) {
+				$max_day_total = $day['total'];
+			}
+		}
+
+		return array(
+			'content_total' => $content_total,
+			'draft_total'   => $draft_total,
+			'future_total'  => $future_total,
+			'publish_total' => $publish_total,
+			'by_post_type'  => $by_post_type,
+			'log_total'     => $log_total,
+			'log_success'   => $log_success,
+			'log_warnings'  => $log_warnings,
+			'log_errors'    => $log_errors,
+			'success_rate'  => $success_rate,
+			'action_counts' => $action_counts,
+			'daily'         => array_values( $days ),
+			'max_day_total' => $max_day_total,
+			'quota_pct'     => $quota_pct,
+			'author_name'   => $author_name,
+			'is_ssl'        => is_ssl(),
+			'mode_label'    => self::mode_label( self::derive_post_mode( $allowed_statuses ), $allowed_statuses ),
+		);
+	}
+
+	private static function render_dashboard_tab( $settings, $log, $rate_limit, $allowed_post_types, $default_post_type, $allowed_statuses, $default_status, $allow_create, $allow_edit, $allow_edit_published, $has_key, $is_active, $schedule_enabled, $next_date, $settings_tab_url, $activity_tab_url ) {
+		$stats = self::dashboard_stats( $settings, $log, $rate_limit, $allowed_post_types, $allowed_statuses );
+
+		// Donut chart geometry (radius 42, circumference ~263.89).
+		$radius = 42;
+		$circ   = 2 * M_PI * $radius;
+		$total  = (int) $stats['content_total'];
+		$seg_draft   = $total > 0 ? ( $stats['draft_total'] / $total ) * $circ : 0;
+		$seg_future  = $total > 0 ? ( $stats['future_total'] / $total ) * $circ : 0;
+		$seg_publish = $total > 0 ? ( $stats['publish_total'] / $total ) * $circ : 0;
+
+		$pct_draft   = $total > 0 ? (int) round( ( $stats['draft_total'] / $total ) * 100 ) : 0;
+		$pct_future  = $total > 0 ? (int) round( ( $stats['future_total'] / $total ) * 100 ) : 0;
+		$pct_publish = $total > 0 ? (int) round( ( $stats['publish_total'] / $total ) * 100 ) : 0;
+
+		// 7-day SVG bar chart scale.
+		$chart_max = max( 4, (int) $stats['max_day_total'] );
+		$mid_tick  = (int) ceil( $chart_max / 2 );
+		$plot_top  = 16;
+		$plot_bot  = 152;
+		$plot_h    = $plot_bot - $plot_top;
+
+		// Top actions (limit 6).
+		$top_actions = array_slice( $stats['action_counts'], 0, 6, true );
+		$max_action  = ! empty( $top_actions ) ? max( $top_actions ) : 1;
+
+		// Recent 5 log entries preview.
+		$recent_log = array_slice( $log, 0, 5 );
+		?>
+		<div class="rdp-dash-stats">
+			<div class="rdp-stat-card">
+				<div class="rdp-stat-top">
+					<span class="rdp-stat-label"><?php esc_html_e( 'API Status', 'royal-draft-publisher' ); ?></span>
+					<span class="rdp-stat-icon <?php echo $is_active ? 'rdp-stat-icon--success' : 'rdp-stat-icon--muted'; ?>" aria-hidden="true">
+						<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+							<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+							<path d="M9 12l2 2 4-4"/>
+						</svg>
+					</span>
+				</div>
+				<div class="rdp-stat-val">
+					<?php echo $is_active ? esc_html__( 'Active', 'royal-draft-publisher' ) : esc_html__( 'Inactive', 'royal-draft-publisher' ); ?>
+				</div>
+				<div class="rdp-stat-meta">
+					<?php if ( $has_key ) : ?>
+						<code><?php echo esc_html( $settings['key_prefix'] . '…' ); ?></code>
+					<?php else : ?>
+						<?php esc_html_e( 'No API key generated yet', 'royal-draft-publisher' ); ?>
+					<?php endif; ?>
+				</div>
+			</div>
+
+			<div class="rdp-stat-card">
+				<div class="rdp-stat-top">
+					<span class="rdp-stat-label"><?php esc_html_e( 'Hourly Quota', 'royal-draft-publisher' ); ?></span>
+					<span class="rdp-stat-icon rdp-stat-icon--primary" aria-hidden="true">
+						<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+							<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+						</svg>
+					</span>
+				</div>
+				<div class="rdp-stat-val">
+					<?php echo esc_html( number_format_i18n( (int) $rate_limit['used'] ) ); ?>
+					<span class="rdp-stat-val-sub">/ <?php echo esc_html( number_format_i18n( (int) $rate_limit['limit'] ) ); ?></span>
+				</div>
+				<div class="rdp-progress">
+					<div class="rdp-progress-fill <?php echo $stats['quota_pct'] >= 90 ? 'rdp-progress-fill--danger' : ''; ?>" style="width: <?php echo esc_attr( $stats['quota_pct'] ); ?>%;"></div>
+				</div>
+				<div class="rdp-stat-meta">
+					<?php
+					printf(
+						/* translators: %d: minutes until UTC hour reset. */
+						esc_html__( 'Resets in %d min', 'royal-draft-publisher' ),
+						(int) $rate_limit['reset_in_minutes']
+					);
+					?>
+				</div>
+			</div>
+
+			<div class="rdp-stat-card">
+				<div class="rdp-stat-top">
+					<span class="rdp-stat-label"><?php esc_html_e( 'Managed Content', 'royal-draft-publisher' ); ?></span>
+					<span class="rdp-stat-icon rdp-stat-icon--indigo" aria-hidden="true">
+						<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+							<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
+						</svg>
+					</span>
+				</div>
+				<div class="rdp-stat-val"><?php echo esc_html( number_format_i18n( $stats['content_total'] ) ); ?></div>
+				<div class="rdp-stat-meta">
+					<?php
+					printf(
+						/* translators: 1: draft count, 2: scheduled count, 3: published count. */
+						esc_html__( '%1$s draft · %2$s sched · %3$s live', 'royal-draft-publisher' ),
+						esc_html( number_format_i18n( $stats['draft_total'] ) ),
+						esc_html( number_format_i18n( $stats['future_total'] ) ),
+						esc_html( number_format_i18n( $stats['publish_total'] ) )
+					);
+					?>
+				</div>
+			</div>
+
+			<div class="rdp-stat-card">
+				<div class="rdp-stat-top">
+					<span class="rdp-stat-label"><?php esc_html_e( 'Activity Health', 'royal-draft-publisher' ); ?></span>
+					<span class="rdp-stat-icon <?php echo ( null !== $stats['success_rate'] && $stats['success_rate'] < 80 ) ? 'rdp-stat-icon--warn' : 'rdp-stat-icon--success'; ?>" aria-hidden="true">
+						<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+							<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+						</svg>
+					</span>
+				</div>
+				<div class="rdp-stat-val">
+					<?php echo null !== $stats['success_rate'] ? esc_html( $stats['success_rate'] . '%' ) : '&mdash;'; ?>
+				</div>
+				<div class="rdp-stat-meta">
+					<?php
+					if ( $stats['log_total'] > 0 ) {
+						printf(
+							/* translators: 1: successful requests, 2: total logged events. */
+							esc_html__( '%1$d success of %2$d events', 'royal-draft-publisher' ),
+							(int) $stats['log_success'],
+							(int) $stats['log_total']
+						);
+					} else {
+						esc_html_e( 'No logged events yet', 'royal-draft-publisher' );
+					}
+					?>
+				</div>
+			</div>
+		</div>
+
+		<!-- Charts Row -->
+		<div class="rdp-dash-charts">
+			<section class="rdp-card">
+				<div class="rdp-card-head">
+					<div class="rdp-card-title-wrap">
+						<div class="rdp-card-icon" aria-hidden="true">
+							<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>
+							</svg>
+						</div>
+						<div>
+							<h2><?php esc_html_e( 'API Activity (Last 7 Days)', 'royal-draft-publisher' ); ?></h2>
+							<p class="rdp-card-sub"><?php esc_html_e( 'Grouped from the stored activity log in site timezone.', 'royal-draft-publisher' ); ?></p>
+						</div>
+					</div>
+					<div class="rdp-chart-legend-inline">
+						<span class="rdp-legend-dot rdp-legend-dot--success"></span><span><?php esc_html_e( 'Success', 'royal-draft-publisher' ); ?></span>
+						<span class="rdp-legend-dot rdp-legend-dot--warn"></span><span><?php esc_html_e( 'Alert / Error', 'royal-draft-publisher' ); ?></span>
+					</div>
+				</div>
+				<div class="rdp-card-body rdp-chart-body">
+					<svg class="rdp-bar-svg" viewBox="0 0 480 188" role="img" aria-label="<?php esc_attr_e( 'API activity bar chart for the last 7 days', 'royal-draft-publisher' ); ?>">
+						<!-- Horizontal grid lines -->
+						<line x1="36" y1="<?php echo esc_attr( $plot_top ); ?>" x2="466" y2="<?php echo esc_attr( $plot_top ); ?>" stroke="#e2e8f0" stroke-dasharray="3 3" />
+						<line x1="36" y1="<?php echo esc_attr( (int) ( ( $plot_top + $plot_bot ) / 2 ) ); ?>" x2="466" y2="<?php echo esc_attr( (int) ( ( $plot_top + $plot_bot ) / 2 ) ); ?>" stroke="#e2e8f0" stroke-dasharray="3 3" />
+						<line x1="36" y1="<?php echo esc_attr( $plot_bot ); ?>" x2="466" y2="<?php echo esc_attr( $plot_bot ); ?>" stroke="#cbd5e1" />
+
+						<!-- Y axis labels -->
+						<text x="28" y="<?php echo esc_attr( $plot_top + 4 ); ?>" text-anchor="end" font-size="10.5" fill="#64748b"><?php echo esc_html( (string) $chart_max ); ?></text>
+						<text x="28" y="<?php echo esc_attr( (int) ( ( $plot_top + $plot_bot ) / 2 ) + 4 ); ?>" text-anchor="end" font-size="10.5" fill="#64748b"><?php echo esc_html( (string) $mid_tick ); ?></text>
+						<text x="28" y="<?php echo esc_attr( $plot_bot + 4 ); ?>" text-anchor="end" font-size="10.5" fill="#64748b">0</text>
+
+						<?php
+						$slot_w = ( 466 - 44 ) / 7;
+						$bar_w  = 28;
+						foreach ( $stats['daily'] as $idx => $day ) :
+							$cx       = 44 + ( $idx * $slot_w ) + ( $slot_w / 2 );
+							$bx       = $cx - ( $bar_w / 2 );
+							$h_ok     = $chart_max > 0 ? ( $day['success'] / $chart_max ) * $plot_h : 0;
+							$h_other  = $chart_max > 0 ? ( $day['other'] / $chart_max ) * $plot_h : 0;
+							$y_ok     = $plot_bot - $h_ok;
+							$y_other  = $y_ok - $h_other;
+							$tip_text = sprintf(
+								/* translators: 1: short date, 2: success count, 3: alert/error count. */
+								__( '%1$s: %2$d success, %3$d alert/error', 'royal-draft-publisher' ),
+								$day['short'],
+								(int) $day['success'],
+								(int) $day['other']
+							);
+							?>
+							<g>
+								<title><?php echo esc_html( $tip_text ); ?></title>
+								<rect x="<?php echo esc_attr( round( $bx, 1 ) ); ?>" y="<?php echo esc_attr( $plot_top ); ?>" width="<?php echo esc_attr( $bar_w ); ?>" height="<?php echo esc_attr( $plot_h ); ?>" rx="6" fill="#f8fafc" />
+								<?php if ( $h_ok > 0 ) : ?>
+									<rect x="<?php echo esc_attr( round( $bx, 1 ) ); ?>" y="<?php echo esc_attr( round( $y_ok, 1 ) ); ?>" width="<?php echo esc_attr( $bar_w ); ?>" height="<?php echo esc_attr( round( $h_ok, 1 ) ); ?>" rx="<?php echo $h_other > 0 ? '0' : '5'; ?>" fill="#059669" />
+								<?php endif; ?>
+								<?php if ( $h_other > 0 ) : ?>
+									<rect x="<?php echo esc_attr( round( $bx, 1 ) ); ?>" y="<?php echo esc_attr( round( $y_other, 1 ) ); ?>" width="<?php echo esc_attr( $bar_w ); ?>" height="<?php echo esc_attr( round( $h_other, 1 ) ); ?>" rx="5" fill="#f59e0b" />
+								<?php endif; ?>
+								<?php if ( $day['total'] > 0 ) : ?>
+									<text x="<?php echo esc_attr( round( $cx, 1 ) ); ?>" y="<?php echo esc_attr( max( $plot_top - 4, round( $y_other - 5, 1 ) ) ); ?>" text-anchor="middle" font-size="10" font-weight="600" fill="#334155"><?php echo esc_html( (string) $day['total'] ); ?></text>
+								<?php endif; ?>
+								<text x="<?php echo esc_attr( round( $cx, 1 ) ); ?>" y="170" text-anchor="middle" font-size="11" font-weight="600" fill="#475569"><?php echo esc_html( $day['label'] ); ?></text>
+								<text x="<?php echo esc_attr( round( $cx, 1 ) ); ?>" y="183" text-anchor="middle" font-size="9.5" fill="#94a3b8"><?php echo esc_html( $day['short'] ); ?></text>
+							</g>
+						<?php endforeach; ?>
+					</svg>
+				</div>
+			</section>
+
+			<section class="rdp-card">
+				<div class="rdp-card-head">
+					<div class="rdp-card-title-wrap">
+						<div class="rdp-card-icon" aria-hidden="true">
+							<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/>
+							</svg>
+						</div>
+						<div>
+							<h2><?php esc_html_e( 'Content by Status', 'royal-draft-publisher' ); ?></h2>
+							<p class="rdp-card-sub"><?php esc_html_e( 'Across all currently allowed post types.', 'royal-draft-publisher' ); ?></p>
+						</div>
+					</div>
+				</div>
+				<div class="rdp-card-body rdp-donut-wrap">
+					<div class="rdp-donut-svg-wrap">
+						<svg class="rdp-donut-svg" viewBox="0 0 120 120" role="img" aria-label="<?php esc_attr_e( 'Content status breakdown donut chart', 'royal-draft-publisher' ); ?>">
+							<circle cx="60" cy="60" r="<?php echo esc_attr( $radius ); ?>" fill="none" stroke="#e2e8f0" stroke-width="14" />
+							<?php if ( $total > 0 ) : ?>
+								<?php if ( $seg_draft > 0 ) : ?>
+									<circle cx="60" cy="60" r="<?php echo esc_attr( $radius ); ?>" fill="none" stroke="#4f46e5" stroke-width="14" stroke-dasharray="<?php echo esc_attr( round( $seg_draft, 2 ) . ' ' . round( $circ, 2 ) ); ?>" stroke-dashoffset="0" transform="rotate(-90 60 60)" />
+								<?php endif; ?>
+								<?php if ( $seg_future > 0 ) : ?>
+									<circle cx="60" cy="60" r="<?php echo esc_attr( $radius ); ?>" fill="none" stroke="#f59e0b" stroke-width="14" stroke-dasharray="<?php echo esc_attr( round( $seg_future, 2 ) . ' ' . round( $circ, 2 ) ); ?>" stroke-dashoffset="<?php echo esc_attr( round( -$seg_draft, 2 ) ); ?>" transform="rotate(-90 60 60)" />
+								<?php endif; ?>
+								<?php if ( $seg_publish > 0 ) : ?>
+									<circle cx="60" cy="60" r="<?php echo esc_attr( $radius ); ?>" fill="none" stroke="#059669" stroke-width="14" stroke-dasharray="<?php echo esc_attr( round( $seg_publish, 2 ) . ' ' . round( $circ, 2 ) ); ?>" stroke-dashoffset="<?php echo esc_attr( round( -( $seg_draft + $seg_future ), 2 ) ); ?>" transform="rotate(-90 60 60)" />
+								<?php endif; ?>
+							<?php endif; ?>
+							<text x="60" y="57" text-anchor="middle" font-size="18" font-weight="700" fill="#0f172a"><?php echo esc_html( number_format_i18n( $total ) ); ?></text>
+							<text x="60" y="72" text-anchor="middle" font-size="10" font-weight="600" fill="#64748b"><?php esc_html_e( 'TOTAL', 'royal-draft-publisher' ); ?></text>
+						</svg>
+					</div>
+					<ul class="rdp-donut-legend">
+						<li>
+							<span class="rdp-legend-left"><span class="rdp-legend-dot rdp-legend-dot--indigo"></span><?php esc_html_e( 'Draft', 'royal-draft-publisher' ); ?></span>
+							<span class="rdp-legend-val"><strong><?php echo esc_html( number_format_i18n( $stats['draft_total'] ) ); ?></strong> <small><?php echo esc_html( $pct_draft . '%' ); ?></small></span>
+						</li>
+						<li>
+							<span class="rdp-legend-left"><span class="rdp-legend-dot rdp-legend-dot--warn"></span><?php esc_html_e( 'Scheduled', 'royal-draft-publisher' ); ?></span>
+							<span class="rdp-legend-val"><strong><?php echo esc_html( number_format_i18n( $stats['future_total'] ) ); ?></strong> <small><?php echo esc_html( $pct_future . '%' ); ?></small></span>
+						</li>
+						<li>
+							<span class="rdp-legend-left"><span class="rdp-legend-dot rdp-legend-dot--success"></span><?php esc_html_e( 'Published', 'royal-draft-publisher' ); ?></span>
+							<span class="rdp-legend-val"><strong><?php echo esc_html( number_format_i18n( $stats['publish_total'] ) ); ?></strong> <small><?php echo esc_html( $pct_publish . '%' ); ?></small></span>
+						</li>
+					</ul>
+				</div>
+			</section>
+		</div>
+
+		<!-- Breakdown Row -->
+		<div class="rdp-dash-grid">
+			<section class="rdp-card">
+				<div class="rdp-card-head">
+					<div class="rdp-card-title-wrap">
+						<div class="rdp-card-icon" aria-hidden="true">
+							<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+							</svg>
+						</div>
+						<div>
+							<h2><?php esc_html_e( 'Top API Actions', 'royal-draft-publisher' ); ?></h2>
+							<p class="rdp-card-sub"><?php esc_html_e( 'Most frequent actions from recent activity.', 'royal-draft-publisher' ); ?></p>
+						</div>
+					</div>
+				</div>
+				<div class="rdp-card-body">
+					<?php if ( empty( $top_actions ) ) : ?>
+						<p class="rdp-empty-compact"><?php esc_html_e( 'No API activity recorded yet.', 'royal-draft-publisher' ); ?></p>
+					<?php else : ?>
+						<div class="rdp-action-bars">
+							<?php foreach ( $top_actions as $action_key => $cnt ) : ?>
+								<?php $pct = max( 4, (int) round( ( $cnt / max( 1, $max_action ) ) * 100 ) ); ?>
+								<div class="rdp-action-bar-row">
+									<div class="rdp-action-bar-head">
+										<span><?php echo esc_html( self::action_label( $action_key ) ); ?></span>
+										<strong class="rdp-mono"><?php echo esc_html( number_format_i18n( $cnt ) ); ?></strong>
+									</div>
+									<div class="rdp-progress">
+										<div class="rdp-progress-fill" style="width: <?php echo esc_attr( $pct ); ?>%;"></div>
+									</div>
+								</div>
+							<?php endforeach; ?>
+						</div>
+					<?php endif; ?>
+				</div>
+			</section>
+
+			<section class="rdp-card">
+				<div class="rdp-card-head">
+					<div class="rdp-card-title-wrap">
+						<div class="rdp-card-icon" aria-hidden="true">
+							<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>
+							</svg>
+						</div>
+						<div>
+							<h2><?php esc_html_e( 'Content by Post Type', 'royal-draft-publisher' ); ?></h2>
+							<p class="rdp-card-sub"><?php esc_html_e( 'Counts for post types enabled in Settings.', 'royal-draft-publisher' ); ?></p>
+						</div>
+					</div>
+				</div>
+				<div class="rdp-table-wrap">
+					<table class="rdp-table">
+						<thead>
+							<tr>
+								<th><?php esc_html_e( 'Post Type', 'royal-draft-publisher' ); ?></th>
+								<th class="rdp-num"><?php esc_html_e( 'Draft', 'royal-draft-publisher' ); ?></th>
+								<th class="rdp-num"><?php esc_html_e( 'Scheduled', 'royal-draft-publisher' ); ?></th>
+								<th class="rdp-num"><?php esc_html_e( 'Published', 'royal-draft-publisher' ); ?></th>
+								<th class="rdp-num"><?php esc_html_e( 'Total', 'royal-draft-publisher' ); ?></th>
+							</tr>
+						</thead>
+						<tbody>
+							<?php if ( empty( $stats['by_post_type'] ) ) : ?>
+								<tr>
+									<td colspan="5" class="rdp-empty-compact"><?php esc_html_e( 'No allowed post types selected.', 'royal-draft-publisher' ); ?></td>
+								</tr>
+							<?php else : ?>
+								<?php foreach ( $stats['by_post_type'] as $row ) : ?>
+									<tr>
+										<td>
+											<strong><?php echo esc_html( $row['label'] ); ?></strong>
+											<code class="rdp-inline-code"><?php echo esc_html( $row['slug'] ); ?></code>
+										</td>
+										<td class="rdp-num rdp-mono"><?php echo esc_html( number_format_i18n( $row['draft'] ) ); ?></td>
+										<td class="rdp-num rdp-mono"><?php echo esc_html( number_format_i18n( $row['future'] ) ); ?></td>
+										<td class="rdp-num rdp-mono"><?php echo esc_html( number_format_i18n( $row['publish'] ) ); ?></td>
+										<td class="rdp-num rdp-mono"><strong><?php echo esc_html( number_format_i18n( $row['total'] ) ); ?></strong></td>
+									</tr>
+								<?php endforeach; ?>
+							<?php endif; ?>
+						</tbody>
+					</table>
+				</div>
+			</section>
+		</div>
+
+		<!-- Bottom Row: Recent Activity Preview + Environment Snapshot -->
+		<div class="rdp-dash-grid">
+			<section class="rdp-card">
+				<div class="rdp-card-head">
+					<div class="rdp-card-title-wrap">
+						<div class="rdp-card-icon" aria-hidden="true">
+							<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+							</svg>
+						</div>
+						<div>
+							<h2><?php esc_html_e( 'Recent Activity', 'royal-draft-publisher' ); ?></h2>
+							<p class="rdp-card-sub"><?php esc_html_e( 'Latest 5 API events.', 'royal-draft-publisher' ); ?></p>
+						</div>
+					</div>
+					<a href="<?php echo esc_url( $activity_tab_url ); ?>" class="rdp-btn rdp-btn-secondary rdp-btn-sm">
+						<?php esc_html_e( 'View all', 'royal-draft-publisher' ); ?> &rarr;
+					</a>
+				</div>
+				<?php if ( empty( $recent_log ) ) : ?>
+					<div class="rdp-empty rdp-empty--compact"><?php esc_html_e( 'No API activity recorded yet.', 'royal-draft-publisher' ); ?></div>
+				<?php else : ?>
+					<div class="rdp-table-wrap">
+						<table class="rdp-table">
+							<thead>
+								<tr>
+									<th><?php esc_html_e( 'Time', 'royal-draft-publisher' ); ?></th>
+									<th><?php esc_html_e( 'Action', 'royal-draft-publisher' ); ?></th>
+									<th><?php esc_html_e( 'Result', 'royal-draft-publisher' ); ?></th>
+									<th><?php esc_html_e( 'ID', 'royal-draft-publisher' ); ?></th>
+								</tr>
+							</thead>
+							<tbody>
+								<?php foreach ( $recent_log as $entry ) : ?>
+									<?php
+									$res_val     = isset( $entry['result'] ) ? (string) $entry['result'] : '';
+									$badge_class = 'rdp-badge rdp-badge--warn';
+									if ( 'success' === $res_val ) {
+										$badge_class = 'rdp-badge rdp-badge--success';
+									} elseif ( 'invalid_key' === $res_val ) {
+										$badge_class = 'rdp-badge rdp-badge--danger';
+									}
+									$obj_id = isset( $entry['object_id'] ) ? (int) $entry['object_id'] : 0;
+									?>
+									<tr>
+										<td class="rdp-mono"><?php echo esc_html( isset( $entry['time'] ) ? $entry['time'] : '' ); ?></td>
+										<td><?php echo esc_html( isset( $entry['action'] ) ? self::action_label( $entry['action'] ) : '' ); ?></td>
+										<td><span class="<?php echo esc_attr( $badge_class ); ?>"><?php echo esc_html( $res_val ); ?></span></td>
+										<td class="rdp-mono"><?php echo $obj_id ? esc_html( '#' . $obj_id ) : '&mdash;'; ?></td>
+									</tr>
+								<?php endforeach; ?>
+							</tbody>
+						</table>
+					</div>
+				<?php endif; ?>
+			</section>
+
+			<section class="rdp-card">
+				<div class="rdp-card-head">
+					<div class="rdp-card-title-wrap">
+						<div class="rdp-card-icon" aria-hidden="true">
+							<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+							</svg>
+						</div>
+						<div>
+							<h2><?php esc_html_e( 'Environment & Scope', 'royal-draft-publisher' ); ?></h2>
+							<p class="rdp-card-sub"><?php esc_html_e( 'Active configuration snapshot.', 'royal-draft-publisher' ); ?></p>
+						</div>
+					</div>
+					<a href="<?php echo esc_url( $settings_tab_url ); ?>" class="rdp-btn rdp-btn-secondary rdp-btn-sm">
+						<?php esc_html_e( 'Configure', 'royal-draft-publisher' ); ?> &rarr;
+					</a>
+				</div>
+				<div class="rdp-card-body rdp-env-body">
+					<ul class="rdp-env-list">
+						<li>
+							<span><?php esc_html_e( 'HTTPS / SSL', 'royal-draft-publisher' ); ?></span>
+							<span class="rdp-badge <?php echo $stats['is_ssl'] ? 'rdp-badge--success' : 'rdp-badge--danger'; ?>">
+								<?php echo $stats['is_ssl'] ? esc_html__( 'Secure', 'royal-draft-publisher' ) : esc_html__( 'Not HTTPS', 'royal-draft-publisher' ); ?>
+							</span>
+						</li>
+						<li>
+							<span><?php esc_html_e( 'Author Account', 'royal-draft-publisher' ); ?></span>
+							<strong><?php echo esc_html( $stats['author_name'] ); ?></strong>
+						</li>
+						<li>
+							<span><?php esc_html_e( 'Default Target', 'royal-draft-publisher' ); ?></span>
+							<span><code><?php echo esc_html( $default_post_type ); ?></code> &middot; <code><?php echo esc_html( $default_status ); ?></code></span>
+						</li>
+						<li>
+							<span><?php esc_html_e( 'Permissions', 'royal-draft-publisher' ); ?></span>
+							<span class="rdp-summary-pills">
+								<?php if ( $allow_create ) : ?>
+									<span class="rdp-summary-pill rdp-summary-pill--ok"><?php esc_html_e( 'Create', 'royal-draft-publisher' ); ?></span>
+								<?php endif; ?>
+								<?php if ( $allow_edit ) : ?>
+									<span class="rdp-summary-pill rdp-summary-pill--ok"><?php esc_html_e( 'Edit', 'royal-draft-publisher' ); ?></span>
+								<?php endif; ?>
+								<?php if ( $allow_edit_published ) : ?>
+									<span class="rdp-summary-pill rdp-summary-pill--warn"><?php esc_html_e( 'Edit Live', 'royal-draft-publisher' ); ?></span>
+								<?php endif; ?>
+							</span>
+						</li>
+						<li>
+							<span><?php esc_html_e( 'Auto-Schedule', 'royal-draft-publisher' ); ?></span>
+							<?php if ( $schedule_enabled && '' !== $next_date ) : ?>
+								<span class="rdp-badge rdp-badge--success"><?php echo esc_html( $next_date . ' ' . $settings['schedule_time'] ); ?></span>
+							<?php else : ?>
+								<span class="rdp-badge rdp-badge--muted"><?php esc_html_e( 'Off', 'royal-draft-publisher' ); ?></span>
+							<?php endif; ?>
+						</li>
+						<li>
+							<span><?php esc_html_e( 'SEO Plugin', 'royal-draft-publisher' ); ?></span>
+							<strong><?php echo esc_html( self::seo_label() ); ?></strong>
+						</li>
+					</ul>
+				</div>
+			</section>
+		</div>
+		<?php
+	}
+
+	private static function render_activity_tab( $log, $notice, $warn_notices ) {
+		$total    = count( $log );
+		$success  = 0;
+		$warnings = 0;
+		$errors   = 0;
+		foreach ( $log as $entry ) {
+			$res = isset( $entry['result'] ) ? sanitize_key( (string) $entry['result'] ) : '';
+			if ( 'success' === $res ) {
+				++$success;
+			} elseif ( 'invalid_key' === $res ) {
+				++$errors;
+			} else {
+				++$warnings;
+			}
+		}
+		?>
+		<?php if ( '' !== $notice && '' !== self::notice_text( $notice ) ) : ?>
+			<div class="rdp-inline-notice <?php echo in_array( $notice, $warn_notices, true ) ? 'rdp-inline-notice--warn' : ''; ?>">
+				<?php echo esc_html( self::notice_text( $notice ) ); ?>
+			</div>
+		<?php endif; ?>
+
+		<section class="rdp-card">
+			<div class="rdp-card-head rdp-card-head--wrap">
+				<div class="rdp-card-title-wrap">
+					<div class="rdp-card-icon" aria-hidden="true">
+						<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+							<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+						</svg>
+					</div>
+					<div>
+						<h2><?php esc_html_e( 'API Activity Log', 'royal-draft-publisher' ); ?></h2>
+						<p class="rdp-card-sub"><?php esc_html_e( 'Latest 50 recorded actions (keys and post content are never logged).', 'royal-draft-publisher' ); ?></p>
+					</div>
+				</div>
+				<button id="rdp-clear-log-btn" type="button" class="rdp-btn rdp-btn-secondary rdp-btn-sm" <?php echo empty( $log ) ? 'hidden' : ''; ?>>
+					<?php esc_html_e( 'Clear log', 'royal-draft-publisher' ); ?>
+				</button>
+			</div>
+
+			<div id="rdp-activity-toolbar" class="rdp-activity-toolbar" <?php echo empty( $log ) ? 'hidden' : ''; ?>>
+				<div class="rdp-filter-pills" role="group" aria-label="<?php esc_attr_e( 'Filter activity by result', 'royal-draft-publisher' ); ?>">
+					<button type="button" class="rdp-filter-pill rdp-filter-pill--active" data-filter="all">
+						<?php esc_html_e( 'All', 'royal-draft-publisher' ); ?>
+						<span class="rdp-filter-count" id="rdp-log-count-all"><?php echo esc_html( (string) $total ); ?></span>
+					</button>
+					<button type="button" class="rdp-filter-pill" data-filter="success">
+						<?php esc_html_e( 'Success', 'royal-draft-publisher' ); ?>
+						<span class="rdp-filter-count" id="rdp-log-count-success"><?php echo esc_html( (string) $success ); ?></span>
+					</button>
+					<button type="button" class="rdp-filter-pill" data-filter="warning">
+						<?php esc_html_e( 'Warnings', 'royal-draft-publisher' ); ?>
+						<span class="rdp-filter-count" id="rdp-log-count-warning"><?php echo esc_html( (string) $warnings ); ?></span>
+					</button>
+					<button type="button" class="rdp-filter-pill" data-filter="invalid_key">
+						<?php esc_html_e( 'Invalid Key', 'royal-draft-publisher' ); ?>
+						<span class="rdp-filter-count" id="rdp-log-count-error"><?php echo esc_html( (string) $errors ); ?></span>
+					</button>
+				</div>
+				<input id="rdp-log-search" type="search" class="rdp-mini-search rdp-log-search" placeholder="<?php esc_attr_e( 'Search action, slug, or ID...', 'royal-draft-publisher' ); ?>" aria-label="<?php esc_attr_e( 'Search activity log', 'royal-draft-publisher' ); ?>" />
+			</div>
+
+			<div id="rdp-log-empty" class="rdp-empty" <?php echo empty( $log ) ? '' : 'hidden'; ?>>
+				<?php esc_html_e( 'No API activity recorded yet.', 'royal-draft-publisher' ); ?>
+			</div>
+
+			<div id="rdp-log-filter-empty" class="rdp-empty" hidden>
+				<?php esc_html_e( 'No activity entries match your current filter.', 'royal-draft-publisher' ); ?>
+			</div>
+
+			<div id="rdp-log-table-wrap" class="rdp-table-wrap" <?php echo empty( $log ) ? 'hidden' : ''; ?>>
+				<table class="rdp-table">
+					<thead>
+						<tr>
+							<th><?php esc_html_e( 'Time', 'royal-draft-publisher' ); ?></th>
+							<th><?php esc_html_e( 'Action', 'royal-draft-publisher' ); ?></th>
+							<th><?php esc_html_e( 'Result', 'royal-draft-publisher' ); ?></th>
+							<th><?php esc_html_e( 'Post / Media ID', 'royal-draft-publisher' ); ?></th>
+							<th><?php esc_html_e( 'Slug / File', 'royal-draft-publisher' ); ?></th>
+						</tr>
+					</thead>
+					<tbody id="rdp-log-tbody">
+					<?php foreach ( array_slice( $log, 0, 50 ) as $entry ) : ?>
+						<?php
+						$res_val      = isset( $entry['result'] ) ? (string) $entry['result'] : '';
+						$filter_group = 'warning';
+						$badge_class  = 'rdp-badge rdp-badge--warn';
+						if ( 'success' === $res_val ) {
+							$filter_group = 'success';
+							$badge_class  = 'rdp-badge rdp-badge--success';
+						} elseif ( 'invalid_key' === $res_val ) {
+							$filter_group = 'invalid_key';
+							$badge_class  = 'rdp-badge rdp-badge--danger';
+						}
+						$obj_id   = isset( $entry['object_id'] ) ? (int) $entry['object_id'] : 0;
+						$slug_val = isset( $entry['slug'] ) ? (string) $entry['slug'] : '';
+						$act_raw  = isset( $entry['action'] ) ? (string) $entry['action'] : '';
+						$search   = strtolower( $act_raw . ' ' . $res_val . ' ' . $slug_val . ' ' . ( $obj_id ? '#' . $obj_id : '' ) );
+						?>
+						<tr data-result-group="<?php echo esc_attr( $filter_group ); ?>" data-search="<?php echo esc_attr( $search ); ?>">
+							<td class="rdp-mono"><?php echo esc_html( isset( $entry['time'] ) ? $entry['time'] : '' ); ?></td>
+							<td><?php echo esc_html( $act_raw ); ?></td>
+							<td><span class="<?php echo esc_attr( $badge_class ); ?>"><?php echo esc_html( $res_val ); ?></span></td>
+							<td class="rdp-mono"><?php echo $obj_id ? esc_html( '#' . $obj_id ) : '&mdash;'; ?></td>
+							<td class="rdp-mono"><?php echo '' !== $slug_val ? esc_html( $slug_val ) : '&mdash;'; ?></td>
+						</tr>
+					<?php endforeach; ?>
+					</tbody>
+				</table>
+			</div>
+		</section>
+		<?php
 	}
 
 	public static function render_settings_page() {
@@ -890,13 +1613,15 @@ final class Royal_Draft_Publisher {
 		$active_taxonomies    = self::active_allowed_taxonomies( $settings, $tax_target_types );
 		$saved_read_meta      = self::parse_meta_keys_input( isset( $settings['allowed_read_meta_keys'] ) ? $settings['allowed_read_meta_keys'] : array() );
 		$saved_write_meta     = self::parse_meta_keys_input( isset( $settings['allowed_write_meta_keys'] ) ? $settings['allowed_write_meta_keys'] : array() );
-		$active_tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'settings'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display-only tab selection.
-		if ( ! in_array( $active_tab, array( 'settings', 'about' ), true ) ) {
-			$active_tab = 'settings';
+		$active_tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'dashboard'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display-only tab selection.
+		if ( ! in_array( $active_tab, array( 'dashboard', 'settings', 'activity', 'about' ), true ) ) {
+			$active_tab = 'dashboard';
 		}
-		$settings_tab_url = admin_url( 'options-general.php?page=royal-draft-publisher' );
-		$about_tab_url    = admin_url( 'options-general.php?page=royal-draft-publisher&tab=about' );
-		$warn_notices     = array( 'badposttype', 'badstatus', 'nopermission', 'noauthor', 'nopublishcap', 'badschedule', 'nokey' );
+		$dashboard_tab_url = admin_url( 'options-general.php?page=royal-draft-publisher' );
+		$settings_tab_url  = admin_url( 'options-general.php?page=royal-draft-publisher&tab=settings' );
+		$activity_tab_url  = admin_url( 'options-general.php?page=royal-draft-publisher&tab=activity' );
+		$about_tab_url     = admin_url( 'options-general.php?page=royal-draft-publisher&tab=about' );
+		$warn_notices      = array( 'badposttype', 'badstatus', 'nopermission', 'noauthor', 'nopublishcap', 'badschedule', 'nokey' );
 		?>
 		<div class="wrap rdp-wrap">
 			<div class="rdp-hero">
@@ -941,11 +1666,26 @@ final class Royal_Draft_Publisher {
 			</div>
 
 			<nav class="rdp-tabs" aria-label="<?php esc_attr_e( 'Royal Draft Publisher sections', 'royal-draft-publisher' ); ?>">
+				<a href="<?php echo esc_url( $dashboard_tab_url ); ?>" class="rdp-tab <?php echo 'dashboard' === $active_tab ? 'rdp-tab--active' : ''; ?>" <?php echo 'dashboard' === $active_tab ? 'aria-current="page"' : ''; ?>>
+					<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>
+					</svg>
+					<span><?php esc_html_e( 'Dashboard', 'royal-draft-publisher' ); ?></span>
+				</a>
 				<a href="<?php echo esc_url( $settings_tab_url ); ?>" class="rdp-tab <?php echo 'settings' === $active_tab ? 'rdp-tab--active' : ''; ?>" <?php echo 'settings' === $active_tab ? 'aria-current="page"' : ''; ?>>
 					<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 						<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
 					</svg>
 					<span><?php esc_html_e( 'Settings', 'royal-draft-publisher' ); ?></span>
+				</a>
+				<a href="<?php echo esc_url( $activity_tab_url ); ?>" class="rdp-tab <?php echo 'activity' === $active_tab ? 'rdp-tab--active' : ''; ?>" <?php echo 'activity' === $active_tab ? 'aria-current="page"' : ''; ?>>
+					<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+					</svg>
+					<span><?php esc_html_e( 'Activity', 'royal-draft-publisher' ); ?></span>
+					<?php if ( ! empty( $log ) ) : ?>
+						<span id="rdp-tab-activity-count" class="rdp-tab-badge"><?php echo esc_html( (string) count( $log ) ); ?></span>
+					<?php endif; ?>
 				</a>
 				<a href="<?php echo esc_url( $about_tab_url ); ?>" class="rdp-tab <?php echo 'about' === $active_tab ? 'rdp-tab--active' : ''; ?>" <?php echo 'about' === $active_tab ? 'aria-current="page"' : ''; ?>>
 					<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -954,6 +1694,41 @@ final class Royal_Draft_Publisher {
 					<span><?php esc_html_e( 'About', 'royal-draft-publisher' ); ?></span>
 				</a>
 			</nav>
+
+			<?php if ( 'dashboard' === $active_tab ) : ?>
+				<?php
+				self::render_dashboard_tab(
+					$settings,
+					$log,
+					$rate_limit,
+					$allowed_post_types,
+					$default_post_type,
+					$allowed_statuses,
+					$default_status,
+					$allow_create,
+					$allow_edit,
+					$allow_edit_published,
+					$has_key,
+					$is_active,
+					$schedule_enabled,
+					$next_date,
+					$settings_tab_url,
+					$activity_tab_url
+				);
+				?>
+			</div>
+			<?php
+			return;
+			endif;
+			?>
+
+			<?php if ( 'activity' === $active_tab ) : ?>
+				<?php self::render_activity_tab( $log, $notice, $warn_notices ); ?>
+			</div>
+			<?php
+			return;
+			endif;
+			?>
 
 			<?php if ( 'about' === $active_tab ) : ?>
 				<div class="rdp-about-wrap">
@@ -1638,66 +2413,6 @@ final class Royal_Draft_Publisher {
 					</section>
 				</div>
 			</div>
-
-			<!-- Recent API Activity Card -->
-			<section class="rdp-card">
-				<div class="rdp-card-head">
-					<div class="rdp-card-title-wrap">
-						<div class="rdp-card-icon" aria-hidden="true">
-							<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-								<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
-							</svg>
-						</div>
-						<div>
-							<h2><?php esc_html_e( 'Recent API Activity', 'royal-draft-publisher' ); ?></h2>
-							<p class="rdp-card-sub"><?php esc_html_e( 'Latest 20 actions (keys and post content are never logged).', 'royal-draft-publisher' ); ?></p>
-						</div>
-					</div>
-					<button id="rdp-clear-log-btn" type="button" class="rdp-btn rdp-btn-secondary rdp-btn-sm" <?php echo empty( $log ) ? 'hidden' : ''; ?>>
-						<?php esc_html_e( 'Clear log', 'royal-draft-publisher' ); ?>
-					</button>
-				</div>
-
-				<div id="rdp-log-empty" class="rdp-empty" <?php echo empty( $log ) ? '' : 'hidden'; ?>>
-					<?php esc_html_e( 'No API activity recorded yet.', 'royal-draft-publisher' ); ?>
-				</div>
-
-				<div id="rdp-log-table-wrap" class="rdp-table-wrap" <?php echo empty( $log ) ? 'hidden' : ''; ?>>
-					<table class="rdp-table">
-						<thead>
-							<tr>
-								<th><?php esc_html_e( 'Time', 'royal-draft-publisher' ); ?></th>
-								<th><?php esc_html_e( 'Action', 'royal-draft-publisher' ); ?></th>
-								<th><?php esc_html_e( 'Result', 'royal-draft-publisher' ); ?></th>
-								<th><?php esc_html_e( 'Post / Media ID', 'royal-draft-publisher' ); ?></th>
-								<th><?php esc_html_e( 'Slug / File', 'royal-draft-publisher' ); ?></th>
-							</tr>
-						</thead>
-						<tbody id="rdp-log-tbody">
-						<?php foreach ( array_slice( $log, 0, 20 ) as $entry ) : ?>
-							<?php
-							$res_val     = isset( $entry['result'] ) ? (string) $entry['result'] : '';
-							$badge_class = 'rdp-badge rdp-badge--warn';
-							if ( 'success' === $res_val ) {
-								$badge_class = 'rdp-badge rdp-badge--success';
-							} elseif ( 'invalid_key' === $res_val ) {
-								$badge_class = 'rdp-badge rdp-badge--danger';
-							}
-							$obj_id   = isset( $entry['object_id'] ) ? (int) $entry['object_id'] : 0;
-							$slug_val = isset( $entry['slug'] ) ? (string) $entry['slug'] : '';
-							?>
-							<tr>
-								<td class="rdp-mono"><?php echo esc_html( isset( $entry['time'] ) ? $entry['time'] : '' ); ?></td>
-								<td><?php echo esc_html( isset( $entry['action'] ) ? $entry['action'] : '' ); ?></td>
-								<td><span class="<?php echo esc_attr( $badge_class ); ?>"><?php echo esc_html( $res_val ); ?></span></td>
-								<td class="rdp-mono"><?php echo $obj_id ? esc_html( '#' . $obj_id ) : '&mdash;'; ?></td>
-								<td class="rdp-mono"><?php echo '' !== $slug_val ? esc_html( $slug_val ) : '&mdash;'; ?></td>
-							</tr>
-						<?php endforeach; ?>
-						</tbody>
-					</table>
-				</div>
-			</section>
 		</div>
 		<script>
 		// Keep progressive enhancement working if admin-post fallback button is clicked before JS binds.
@@ -1727,8 +2442,9 @@ final class Royal_Draft_Publisher {
 		}
 	}
 
-	private static function redirect_notice( $code ) {
-		wp_safe_redirect( admin_url( 'options-general.php?page=royal-draft-publisher&rdp_notice=' . $code ) );
+	private static function redirect_notice( $code, $tab = 'settings' ) {
+		$tab = in_array( $tab, array( 'dashboard', 'settings', 'activity', 'about' ), true ) ? $tab : 'settings';
+		wp_safe_redirect( admin_url( 'options-general.php?page=royal-draft-publisher&tab=' . $tab . '&rdp_notice=' . $code ) );
 		exit;
 	}
 
@@ -2083,7 +2799,7 @@ final class Royal_Draft_Publisher {
 	public static function handle_clear_log() {
 		self::require_admin_action( 'rdp_clear_log' );
 		update_option( RDP_LOG_OPTION, array(), false );
-		self::redirect_notice( 'cleared' );
+		self::redirect_notice( 'cleared', 'activity' );
 	}
 
 	public static function handle_reset_rate_limit() {
