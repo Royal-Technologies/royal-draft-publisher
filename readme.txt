@@ -4,7 +4,7 @@ Tags: rest api, draft, publishing, api key
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 26.12.26.1
+Stable tag: 26.12.27.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -49,14 +49,15 @@ Base: `/wp-json/royal-draft/v1/`
 
 Send the key as `X-RDP-API-Key: <key>` or `Authorization: Bearer <key>`.
 
-* `GET /ping` — verify key, site, author, enabled post types (`allowed_post_types`, `post_types`, default `post_type`, `post_type_label`, `post_type_available`, `supports_categories`, `supports_tags`), allowed post statuses (`allowed_statuses`, `default_status`, legacy `post_mode`), API permissions (`allow_create`, `allow_edit`, `allow_edit_published`), allowed custom taxonomies (`allowed_taxonomies`), allowed custom meta keys (`allowed_read_meta_keys`, `allowed_write_meta_keys`), schedule rule status, SEO plugin, image limit, and hourly rate-limit quota (`rate_limit_per_hour`, `rate_limit_used`, `rate_limit_remaining`, `retry_after_seconds`).
+* `GET /ping` — verify key, site, author, enabled post types (`allowed_post_types`, `post_types` with `page_templates`, default `post_type`, `post_type_label`, `post_type_available`, `supports_categories`, `supports_tags`), allowed post statuses (`allowed_statuses`, `default_status`, legacy `post_mode`), API permissions (`allow_create`, `allow_edit`, `allow_edit_published`, `allow_page_template`), allowed custom taxonomies (`allowed_taxonomies`), allowed custom meta keys (`allowed_read_meta_keys`, `allowed_write_meta_keys`), schedule rule status, SEO plugin, image limit, and hourly rate-limit quota (`rate_limit_per_hour`, `rate_limit_used`, `rate_limit_remaining`, `retry_after_seconds`).
 * `GET /categories` — list existing categories.
-* `GET /items?post_type=...&status=publish&page=1&per_page=100` - paginated list of items for an enabled post type (`per_page` max 200, default 100; `status` defaults to `publish`, supports `publish`, `draft`, `future`, `pending`). Returns `items` (`id`, `post_type`, `title`, `slug`, `status`, `link`, `edit_link`, `featured_media_id`, `featured_image_url`, and whitelisted `meta`) plus `total`, `total_pages`, `page`, and `per_page`.
+* `GET /items?post_type=...&status=publish&page=1&per_page=100` - paginated list of items for an enabled post type (`per_page` max 200, default 100; `status` defaults to `publish`, supports `publish`, `draft`, `future`, `pending`). Returns `items` (`id`, `post_type`, `title`, `slug`, `status`, `link`, `edit_link`, `featured_media_id`, `featured_image_url`, `page_template`, and whitelisted `meta`) plus `total`, `total_pages`, `page`, and `per_page`.
 * `GET /check-slug?slug=...&post_type=...` — check whether a slug is already used within an enabled post type (or across all enabled post types when `post_type` is omitted).
 * `POST /media` — multipart upload, field `file`; optional `alt_text`, `title`, `caption`, `purpose` (`featured` or `inline`), `client_request_id`.
-* `POST /posts` — JSON (requires **Allow creating new items**): `title`, `content`, `slug`, `client_request_id` required (`category_slugs` required when the target post type supports built-in `category`); optional `post_type` (must be enabled in Settings; defaults to the configured Default post type), `status` (`draft`, `future`, or `publish` when enabled in Settings; defaults to Default post status), `post_date` (`Y-m-d H:i:s` in site timezone), `excerpt`, `tags` (when supported), `taxonomies` (object mapping enabled taxonomy slug to array of existing term slugs) or `<taxonomy>_slugs` shortcuts (e.g. `language_slugs`), `featured_media_id`, `seo_title`, `meta_description`, `focus_keyword`.
-* `GET /posts/{id}` - draft/post summary for verification (scoped to enabled post types, including whitelisted `meta`).
-* `POST /posts/{id}` - update an item of an enabled post type (requires **Allow editing existing items**; updating live `publish` items requires **Allow editing already-published items**), including optional `taxonomies` or `<taxonomy>_slugs` for enabled custom taxonomies (pass `[]` to clear terms for that taxonomy) and optional `meta_fields` object containing only whitelisted writable meta keys (non-whitelisted or blocked keys are rejected atomically with HTTP `422` and `rejected_keys`). Changing an item's `post_type` is rejected. Booleans passed in `meta_fields` are stored as `'1'` / `'0'`. Developers can extend or lock down meta access using `rdp_allowed_read_meta_keys`, `rdp_allowed_write_meta_keys`, `rdp_blocked_meta_keys`, `rdp_sanitize_meta_value`, and `rdp_format_meta_value`.
+* `POST /terms` — create a taxonomy term (requires **Allow creating new categories & taxonomy terms**): `name` required, `taxonomy` (defaults to `category`; supports `category`, `post_tag`, and enabled custom taxonomies), optional `slug`, `parent` (term ID or slug for hierarchical taxonomies), `description`. Idempotent by slug.
+* `POST /posts` — JSON (requires **Allow creating new items**): `title`, `content`, `slug`, `client_request_id` required (`category_slugs` required when the target post type supports built-in `category`); optional `post_type` (must be enabled in Settings; defaults to the configured Default post type), `status` (`draft`, `future`, or `publish` when enabled in Settings; defaults to Default post status), `post_date` (`Y-m-d H:i:s` in site timezone), `excerpt`, `tags` (when supported), `taxonomies` (object mapping enabled taxonomy slug to array of existing term slugs) or `<taxonomy>_slugs` shortcuts (e.g. `language_slugs`), `page_template` (requires **Allow setting page template**; accepts `default` or registered templates for the target post type), `featured_media_id`, `seo_title`, `meta_description`, `focus_keyword`.
+* `GET /posts/{id}` - draft/post summary for verification (scoped to enabled post types, including `page_template` and whitelisted `meta`).
+* `POST /posts/{id}` - update an item of an enabled post type (requires **Allow editing existing items**; updating live `publish` items requires **Allow editing already-published items**), including optional `page_template` (requires **Allow setting page template**), optional `taxonomies` or `<taxonomy>_slugs` for enabled custom taxonomies (pass `[]` to clear terms for that taxonomy), and optional `meta_fields` object containing only whitelisted writable meta keys (non-whitelisted or blocked keys such as `_wp_page_template` are rejected atomically with HTTP `422` and `rejected_keys`). Changing an item's `post_type` is rejected. Booleans passed in `meta_fields` are stored as `'1'` / `'0'`. Developers can extend or lock down meta access using `rdp_allowed_read_meta_keys`, `rdp_allowed_write_meta_keys`, `rdp_blocked_meta_keys`, `rdp_sanitize_meta_value`, and `rdp_format_meta_value`.
 
 `client_request_id` makes retries safe: repeating a create request with the same ID returns the original draft instead of creating a duplicate.
 
@@ -79,6 +80,21 @@ The API only works over HTTPS. Make sure the site URL uses https:// and the cert
 An image with the exact same filename already exists. The plugin never renames uploads silently, so featured image filenames stay exactly equal to the post slug.
 
 == Changelog ==
+
+= 26.12.27.2 =
+* Feature: Added opt-in **Allow setting page template** toggle (default off) and dedicated `page_template` parameter on `POST /posts` and `POST /posts/{id}`, strictly validated against `default` and registered templates for the target post type (including Elementor templates such as `elementor_canvas` and `elementor_header_footer`) and saved via WordPress core. `_wp_page_template` remains blocked in raw `meta_fields`.
+* Improvement: Exposed `page_template` in post summaries and `GET /items`, and exposed `allow_page_template` plus per-post-type `page_templates` in `GET /ping`.
+* Improvement: Added an inline warning when Settings save skips protected/blocked or invalid meta keys, including a hint to use `page_template` instead of `_wp_page_template`.
+
+= 26.12.27.1 =
+* Improvement: Split `royal-draft-publisher.php` (~5,200 lines) into 7 focused trait files under `includes/` (`trait-settings.php`, `trait-admin-page.php`, `trait-admin-actions.php`, `trait-auth.php`, `trait-routes.php`, `trait-content.php`, `trait-posts.php`), leaving a 98-line bootstrap file with no behavioral changes.
+
+= 26.12.27 =
+* Feature: Added configurable **Max meta string length** option (`1,000`–`200,000` chars, default `10,000`) to support large JSON payloads such as Elementor `_elementor_data`.
+* Feature: Added opt-in **Allow creating new categories & taxonomy terms** option, new `POST /terms` endpoint (`category`, `post_tag`, and enabled custom taxonomies, idempotent by slug), and auto-creation of missing category/allowed taxonomy slugs on `POST /posts` and `POST /posts/{id}`.
+* Feature: Added opt-in **Allow raw HTML, `<style>` & `<script>` in content/meta** toggle for trusted keys (requires an author with `unfiltered_html`) to bypass `wp_kses_post()` and preserve raw HTML/CSS/JS in content and whitelisted meta strings.
+* Feature: Added opt-in **Relax featured image filename check** toggle to remove the exact post-slug filename match requirement while keeping MIME validation and duplicate filename conflicts enforced.
+* Improvement: Exposed `meta_max_length`, `auto_create_terms`, `allow_raw_html`, `raw_html_active`, and `relax_featured_filename` in `GET /ping`.
 
 = 26.12.26.1 =
 * Improvement: Enabled instant client-side tab switching across **Dashboard**, **Settings**, **Activity**, and **About** without full page reloads, synced with browser history/URL (`history.pushState` + Back/Forward support) while keeping direct links and no-JS fallback intact.

@@ -126,6 +126,14 @@
 	var readMetaKeysInput = document.getElementById('rdp-read-meta-keys');
 	var writeMetaKeysInput = document.getElementById('rdp-write-meta-keys');
 	var writeMetaWarn = document.getElementById('rdp-write-meta-warn');
+	var rejectedMetaWarn = document.getElementById('rdp-rejected-meta-warn');
+	var rejectedMetaText = document.getElementById('rdp-rejected-meta-text');
+	var metaMaxLengthInput = document.getElementById('rdp-meta-max-length');
+	var autoCreateTermsInput = document.getElementById('rdp-auto-create-terms');
+	var relaxFeaturedFilenameInput = document.getElementById('rdp-relax-featured-filename');
+	var allowPageTemplateInput = document.getElementById('rdp-allow-page-template');
+	var allowRawHtmlInput = document.getElementById('rdp-allow-raw-html');
+	var rawHtmlWarn = document.getElementById('rdp-raw-html-warn');
 	var scheduleEnabledInput = document.getElementById('rdp-schedule-enabled');
 	var scheduleFields = document.getElementById('rdp-schedule-fields');
 	var scheduleStartInput = document.getElementById('rdp-schedule-start');
@@ -625,6 +633,13 @@
 		writeMetaWarn.hidden = !hasKeys;
 	}
 
+	function syncRawHtmlWarning() {
+		if (!rawHtmlWarn || !allowRawHtmlInput) {
+			return;
+		}
+		rawHtmlWarn.hidden = !allowRawHtmlInput.checked;
+	}
+
 	function syncHourlyLimitWarning() {
 		if (!hourlyLimitWarn || !hourlyLimitInput) {
 			return;
@@ -799,6 +814,22 @@
 		if (writeMetaKeysInput && Array.isArray(data.allowed_write_meta_keys)) {
 			writeMetaKeysInput.value = data.allowed_write_meta_keys.join('\n');
 		}
+		if (metaMaxLengthInput && typeof data.meta_max_length === 'number') {
+			metaMaxLengthInput.value = String(data.meta_max_length);
+		}
+		if (autoCreateTermsInput && typeof data.auto_create_terms === 'boolean') {
+			autoCreateTermsInput.checked = data.auto_create_terms;
+		}
+		if (relaxFeaturedFilenameInput && typeof data.relax_featured_filename === 'boolean') {
+			relaxFeaturedFilenameInput.checked = data.relax_featured_filename;
+		}
+		if (allowPageTemplateInput && typeof data.allow_page_template === 'boolean') {
+			allowPageTemplateInput.checked = data.allow_page_template;
+		}
+		if (allowRawHtmlInput && typeof data.allow_raw_html === 'boolean') {
+			allowRawHtmlInput.checked = data.allow_raw_html;
+		}
+		syncRawHtmlWarning();
 		syncWriteMetaWarning();
 		syncAuthorWarning();
 		syncScheduleFields();
@@ -1316,10 +1347,52 @@
 		syncWriteMetaWarning();
 	}
 
+	if (allowRawHtmlInput) {
+		allowRawHtmlInput.addEventListener('change', syncRawHtmlWarning);
+		syncRawHtmlWarning();
+	}
+
 	if (hourlyLimitInput) {
 		hourlyLimitInput.addEventListener('input', syncHourlyLimitWarning);
 		hourlyLimitInput.addEventListener('change', syncHourlyLimitWarning);
 		syncHourlyLimitWarning();
+	}
+
+	function syncRejectedMetaWarning(rejected) {
+		if (!rejectedMetaWarn || !rejectedMetaText) {
+			return;
+		}
+		if (!Array.isArray(rejected) || !rejected.length) {
+			rejectedMetaText.textContent = '';
+			rejectedMetaWarn.hidden = true;
+			return;
+		}
+		var parts = [];
+		var hasPageTpl = false;
+		var blockedLabel = i18n.rejectedReasonBlocked || 'protected/blocked';
+		var invalidLabel = i18n.rejectedReasonInvalid || 'invalid format';
+		rejected.forEach(function (item) {
+			if (!item || !item.key) {
+				return;
+			}
+			var key = String(item.key);
+			var reason = item.reason === 'blocked' ? blockedLabel : invalidLabel;
+			parts.push(key + ' (' + reason + ')');
+			if (key === '_wp_page_template') {
+				hasPageTpl = true;
+			}
+		});
+		if (!parts.length) {
+			rejectedMetaText.textContent = '';
+			rejectedMetaWarn.hidden = true;
+			return;
+		}
+		var message = (i18n.rejectedMetaPrefix || 'Skipped meta keys (not saved):') + ' ' + parts.join(', ') + '.';
+		if (hasPageTpl) {
+			message += ' ' + (i18n.rejectedPageTemplateHint || 'To set templates such as elementor_canvas securely, enable "Allow setting page template" below and send the "page_template" field instead of "_wp_page_template".');
+		}
+		rejectedMetaText.textContent = message;
+		rejectedMetaWarn.hidden = false;
 	}
 
 	if (form) {
@@ -1363,13 +1436,24 @@
 				schedule_reset_next: scheduleResetInput && scheduleResetInput.checked ? '1' : '0',
 				'allowed_taxonomies[]': selectedTaxonomies,
 				allowed_read_meta_keys: readMetaKeysInput ? readMetaKeysInput.value : '',
-				allowed_write_meta_keys: writeMetaKeysInput ? writeMetaKeysInput.value : ''
+				allowed_write_meta_keys: writeMetaKeysInput ? writeMetaKeysInput.value : '',
+				meta_max_length: metaMaxLengthInput ? metaMaxLengthInput.value : '10000',
+				auto_create_terms: autoCreateTermsInput && autoCreateTermsInput.checked ? '1' : '0',
+				relax_featured_filename: relaxFeaturedFilenameInput && relaxFeaturedFilenameInput.checked ? '1' : '0',
+				allow_page_template: allowPageTemplateInput && allowPageTemplateInput.checked ? '1' : '0',
+				allow_raw_html: allowRawHtmlInput && allowRawHtmlInput.checked ? '1' : '0'
 			};
 			setBtnLoading(saveBtn, true, i18n.saving || 'Saving...');
 
 			postAjax('rdp_save_settings', payload).then(function (data) {
 				updateHeroAndKeyUi(data);
-				showToast('success', data.message || i18n.saved || 'Settings saved.');
+				var rejected = Array.isArray(data.rejected_meta_keys) ? data.rejected_meta_keys : [];
+				syncRejectedMetaWarning(rejected);
+				if (rejected.length) {
+					showToast('warning', data.message || i18n.savedWithRejectedMeta || 'Settings saved, but some meta keys were skipped.');
+				} else {
+					showToast('success', data.message || i18n.saved || 'Settings saved.');
+				}
 			}).catch(function (err) {
 				showError(err.message);
 			}).finally(function () {
