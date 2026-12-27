@@ -188,6 +188,311 @@ trait Royal_Publisher_Site_Tools {
 		return null;
 	}
 
+	private static function wp_core_menu_item_meta_keys() {
+		return array(
+			'_menu_item_type',
+			'_menu_item_menu_item_parent',
+			'_menu_item_object_id',
+			'_menu_item_object',
+			'_menu_item_target',
+			'_menu_item_classes',
+			'_menu_item_xfn',
+			'_menu_item_url',
+			'_menu_item_orphaned',
+		);
+	}
+
+	private static function theme_mega_menu_meta_keys() {
+		return array(
+			'_menu_item_design',
+			'_menu_item_width',
+			'_menu_item_height',
+			'_menu_item_padding',
+			'_menu_item_block',
+		);
+	}
+
+	private static function allowed_menu_item_designs() {
+		return array( 'default', 'full-width', 'full-height', 'set-sizes', 'sized', 'aside' );
+	}
+
+	private static function normalize_menu_item_design( $design ) {
+		$design = sanitize_key( (string) $design );
+		if ( 'set-sizes' === $design ) {
+			return 'sized';
+		}
+		return $design;
+	}
+
+	private static function menu_item_accepted_fields( $is_create = false ) {
+		$fields = array(
+			'title',
+			'url',
+			'object_type',
+			'object_id',
+			'parent_id',
+			'menu_order',
+			'css_classes',
+			'target',
+			'attr_title',
+			'description',
+			'mega_menu',
+			'design',
+			'dropdown_design',
+			'dropdown_width',
+			'dropdown_height',
+			'dropdown_padding',
+			'html_block_id',
+		);
+		if ( $is_create ) {
+			$fields[] = 'client_request_id';
+		}
+		return $fields;
+	}
+
+	private static function unknown_menu_item_fields( $request, $is_create = false ) {
+		$raw_keys = array();
+		if ( method_exists( $request, 'get_json_params' ) ) {
+			$json = $request->get_json_params();
+			if ( is_array( $json ) ) {
+				$raw_keys = array_merge( $raw_keys, array_keys( $json ) );
+			}
+		}
+		if ( method_exists( $request, 'get_body_params' ) ) {
+			$body = $request->get_body_params();
+			if ( is_array( $body ) ) {
+				$raw_keys = array_merge( $raw_keys, array_keys( $body ) );
+			}
+		}
+		$accepted = self::menu_item_accepted_fields( $is_create );
+		$unknown  = array();
+		foreach ( $raw_keys as $key ) {
+			$key = (string) $key;
+			if ( ! in_array( $key, $accepted, true ) && ! in_array( $key, $unknown, true ) ) {
+				$unknown[] = sanitize_text_field( $key );
+			}
+		}
+		return $unknown;
+	}
+
+	private static function parse_menu_dimension_value( $raw, $field_name, $max = 5000 ) {
+		if ( null === $raw ) {
+			return '';
+		}
+		if ( ! is_scalar( $raw ) ) {
+			return self::error(
+				'rpub_invalid_menu_dimension',
+				sprintf(
+					/* translators: %s: field name. */
+					__( '%s must be a non-negative pixel integer or empty string.', 'royal-publisher' ),
+					$field_name
+				),
+				422
+			);
+		}
+		$str = trim( (string) $raw );
+		if ( '' === $str ) {
+			return '';
+		}
+		$str = preg_replace( '/px$/i', '', $str );
+		$str = trim( (string) $str );
+		if ( 1 !== preg_match( '/^\d+$/', $str ) ) {
+			return self::error(
+				'rpub_invalid_menu_dimension',
+				sprintf(
+					/* translators: %s: field name. */
+					__( '%s must be a non-negative pixel integer or empty string.', 'royal-publisher' ),
+					$field_name
+				),
+				422
+			);
+		}
+		$num = (int) $str;
+		if ( $num < 0 || $num > $max ) {
+			return self::error(
+				'rpub_invalid_menu_dimension',
+				sprintf(
+					/* translators: 1: field name, 2: max value. */
+					__( '%1$s must be between 0 and %2$d.', 'royal-publisher' ),
+					$field_name,
+					$max
+				),
+				422
+			);
+		}
+		return (string) $num;
+	}
+
+	private static function request_has_param_key( $request, $key ) {
+		if ( method_exists( $request, 'has_param' ) && $request->has_param( $key ) ) {
+			return true;
+		}
+		if ( method_exists( $request, 'get_json_params' ) ) {
+			$json = $request->get_json_params();
+			if ( is_array( $json ) && array_key_exists( $key, $json ) ) {
+				return true;
+			}
+		}
+		if ( method_exists( $request, 'get_body_params' ) ) {
+			$body = $request->get_body_params();
+			if ( is_array( $body ) && array_key_exists( $key, $body ) ) {
+				return true;
+			}
+		}
+		return null !== $request->get_param( $key );
+	}
+
+	private static function parse_theme_menu_fields_param( $request ) {
+		$fields          = array();
+		$has_design      = self::request_has_param_key( $request, 'design' );
+		$has_dd_design   = self::request_has_param_key( $request, 'dropdown_design' );
+		$allowed_designs = self::allowed_menu_item_designs();
+
+		if ( $has_design || $has_dd_design ) {
+			$design_val    = null;
+			$dd_design_val = null;
+			if ( $has_design ) {
+				$raw_d = $request->get_param( 'design' );
+				if ( null === $raw_d ) {
+					$design_val = '';
+				} elseif ( ! is_scalar( $raw_d ) ) {
+					return self::error(
+						'rpub_invalid_menu_design',
+						__( 'design must be one of: default, full-width, full-height, set-sizes, sized, aside (or empty string to clear).', 'royal-publisher' ),
+						422,
+						array( 'allowed_designs' => $allowed_designs )
+					);
+				} else {
+					$trim_d = trim( (string) $raw_d );
+					if ( '' === $trim_d ) {
+						$design_val = '';
+					} else {
+						$norm_d = sanitize_key( $trim_d );
+						if ( ! in_array( $norm_d, $allowed_designs, true ) ) {
+							return self::error(
+								'rpub_invalid_menu_design',
+								__( 'design must be one of: default, full-width, full-height, set-sizes, sized, aside (or empty string to clear).', 'royal-publisher' ),
+								422,
+								array( 'allowed_designs' => $allowed_designs )
+							);
+						}
+						$design_val = self::normalize_menu_item_design( $norm_d );
+					}
+				}
+			}
+			if ( $has_dd_design ) {
+				$raw_dd = $request->get_param( 'dropdown_design' );
+				if ( null === $raw_dd ) {
+					$dd_design_val = '';
+				} elseif ( ! is_scalar( $raw_dd ) ) {
+					return self::error(
+						'rpub_invalid_menu_design',
+						__( 'dropdown_design must be one of: default, full-width, full-height, set-sizes, sized, aside (or empty string to clear).', 'royal-publisher' ),
+						422,
+						array( 'allowed_designs' => $allowed_designs )
+					);
+				} else {
+					$trim_dd = trim( (string) $raw_dd );
+					if ( '' === $trim_dd ) {
+						$dd_design_val = '';
+					} else {
+						$norm_dd = sanitize_key( $trim_dd );
+						if ( ! in_array( $norm_dd, $allowed_designs, true ) ) {
+							return self::error(
+								'rpub_invalid_menu_design',
+								__( 'dropdown_design must be one of: default, full-width, full-height, set-sizes, sized, aside (or empty string to clear).', 'royal-publisher' ),
+								422,
+								array( 'allowed_designs' => $allowed_designs )
+							);
+						}
+						$dd_design_val = self::normalize_menu_item_design( $norm_dd );
+					}
+				}
+			}
+			if ( $has_design && $has_dd_design && $design_val !== $dd_design_val ) {
+				return self::error(
+					'rpub_conflicting_menu_design',
+					__( 'Provide either design or dropdown_design, or pass matching values.', 'royal-publisher' ),
+					422
+				);
+			}
+			$fields['_menu_item_design'] = $has_design ? $design_val : $dd_design_val;
+		}
+
+		if ( self::request_has_param_key( $request, 'dropdown_width' ) ) {
+			$width = self::parse_menu_dimension_value( $request->get_param( 'dropdown_width' ), 'dropdown_width', 5000 );
+			if ( is_wp_error( $width ) ) {
+				return $width;
+			}
+			$fields['_menu_item_width'] = ( '0' === $width ) ? '' : $width;
+		}
+
+		if ( self::request_has_param_key( $request, 'dropdown_height' ) ) {
+			$height = self::parse_menu_dimension_value( $request->get_param( 'dropdown_height' ), 'dropdown_height', 5000 );
+			if ( is_wp_error( $height ) ) {
+				return $height;
+			}
+			$fields['_menu_item_height'] = ( '0' === $height ) ? '' : $height;
+		}
+
+		if ( self::request_has_param_key( $request, 'dropdown_padding' ) ) {
+			$padding = self::parse_menu_dimension_value( $request->get_param( 'dropdown_padding' ), 'dropdown_padding', 500 );
+			if ( is_wp_error( $padding ) ) {
+				return $padding;
+			}
+			// Preserve explicit "0" padding because themes like Royal-Mart/WoodMart treat "0" as zero padding.
+			$fields['_menu_item_padding'] = $padding;
+		}
+
+		if ( self::request_has_param_key( $request, 'html_block_id' ) ) {
+			$raw_block = $request->get_param( 'html_block_id' );
+			if ( null === $raw_block || '' === $raw_block || 0 === $raw_block || '0' === $raw_block ) {
+				$fields['_menu_item_block'] = '';
+			} else {
+				if ( ! is_scalar( $raw_block ) || ! is_numeric( $raw_block ) ) {
+					return self::error( 'rpub_invalid_html_block_id', __( 'html_block_id must be a valid post ID integer or 0 to clear.', 'royal-publisher' ), 422 );
+				}
+				$block_id = absint( $raw_block );
+				$block    = $block_id > 0 ? get_post( $block_id ) : null;
+				if ( ! $block || in_array( $block->post_type, array( 'nav_menu_item', 'revision', 'attachment' ), true ) || 'trash' === $block->post_status ) {
+					return self::error( 'rpub_invalid_html_block_id', __( 'The specified html_block_id does not reference a valid HTML block post.', 'royal-publisher' ), 422 );
+				}
+				$fields['_menu_item_block'] = (string) $block_id;
+			}
+		}
+
+		return $fields;
+	}
+
+	private static function apply_theme_menu_fields( $item_id, $theme_fields, $mega_menu = null ) {
+		$item_id = (int) $item_id;
+		$applied = is_array( $theme_fields ) ? $theme_fields : array();
+
+		// When mega_menu.enabled is true and caller did not explicitly pass design/dropdown_design,
+		// automatically sync the theme's _menu_item_design meta so the wide mega menu actually renders.
+		if ( is_array( $mega_menu ) && ! empty( $mega_menu['enabled'] ) && ! array_key_exists( '_menu_item_design', $applied ) ) {
+			$layout = isset( $mega_menu['layout'] ) ? (string) $mega_menu['layout'] : '';
+			$norm   = self::normalize_menu_item_design( $layout );
+			if ( in_array( $norm, array( 'full-width', 'full-height', 'sized', 'aside' ), true ) ) {
+				$applied['_menu_item_design'] = $norm;
+			} else {
+				$current_design = (string) get_post_meta( $item_id, '_menu_item_design', true );
+				if ( '' === $current_design || 'default' === $current_design ) {
+					$applied['_menu_item_design'] = 'full-width';
+				}
+			}
+		}
+
+		foreach ( $applied as $meta_key => $meta_val ) {
+			if ( '' === $meta_val ) {
+				delete_post_meta( $item_id, $meta_key );
+			} else {
+				update_post_meta( $item_id, $meta_key, wp_slash( (string) $meta_val ) );
+			}
+		}
+		return $applied;
+	}
+
 	private static function extract_mega_menu( $item_id ) {
 		$item_id = (int) $item_id;
 		$stored  = get_post_meta( $item_id, '_rpub_mega_menu', true );
@@ -205,12 +510,14 @@ trait Royal_Publisher_Site_Tools {
 
 		$all_meta   = get_post_meta( $item_id );
 		$theme_meta = array();
+		$core_keys  = self::wp_core_menu_item_meta_keys();
+		$known_keys = self::theme_mega_menu_meta_keys();
 		if ( is_array( $all_meta ) ) {
 			foreach ( $all_meta as $key => $values ) {
-				if ( '_rpub_mega_menu' === $key || '_rpub_client_request_id' === $key || 0 === strpos( $key, '_menu_item_' ) ) {
+				if ( '_rpub_mega_menu' === $key || '_rpub_client_request_id' === $key || in_array( $key, $core_keys, true ) ) {
 					continue;
 				}
-				if ( 1 !== preg_match( '/mega|dropdown|submenu|sub_menu|column|layout|full.?width|html_block|badge|menu_icon/i', (string) $key ) ) {
+				if ( ! in_array( $key, $known_keys, true ) && 1 !== preg_match( '/mega|dropdown|submenu|sub_menu|column|layout|full.?width|html_block|badge|menu_icon|design|width|height|padding|block/i', (string) $key ) ) {
 					continue;
 				}
 				$raw_val = get_post_meta( $item_id, $key, true );
@@ -230,6 +537,7 @@ trait Royal_Publisher_Site_Tools {
 	}
 
 	private static function format_menu_item( $item, $menu_id = 0 ) {
+		$item_id = (int) $item->ID;
 		$classes = array();
 		if ( isset( $item->classes ) && is_array( $item->classes ) ) {
 			foreach ( $item->classes as $cls ) {
@@ -239,21 +547,32 @@ trait Royal_Publisher_Site_Tools {
 				}
 			}
 		}
+		$design   = get_post_meta( $item_id, '_menu_item_design', true );
+		$width    = get_post_meta( $item_id, '_menu_item_width', true );
+		$height   = get_post_meta( $item_id, '_menu_item_height', true );
+		$padding  = get_post_meta( $item_id, '_menu_item_padding', true );
+		$block_id = get_post_meta( $item_id, '_menu_item_block', true );
+
 		return array(
-			'id'          => (int) $item->ID,
-			'menu_id'     => (int) $menu_id,
-			'title'       => (string) $item->title,
-			'url'         => (string) $item->url,
-			'parent_id'   => (int) $item->menu_item_parent,
-			'menu_order'  => (int) $item->menu_order,
-			'object_type' => (string) $item->object,
-			'object_id'   => (int) $item->object_id,
-			'type'        => (string) $item->type,
-			'css_classes' => array_values( $classes ),
-			'target'      => (string) $item->target,
-			'attr_title'  => (string) $item->attr_title,
-			'description' => (string) $item->description,
-			'mega_menu'   => self::extract_mega_menu( (int) $item->ID ),
+			'id'               => $item_id,
+			'menu_id'          => (int) $menu_id,
+			'title'            => (string) $item->title,
+			'url'              => (string) $item->url,
+			'parent_id'        => (int) $item->menu_item_parent,
+			'menu_order'       => (int) $item->menu_order,
+			'object_type'      => (string) $item->object,
+			'object_id'        => (int) $item->object_id,
+			'type'             => (string) $item->type,
+			'css_classes'      => array_values( $classes ),
+			'target'           => (string) $item->target,
+			'attr_title'       => (string) $item->attr_title,
+			'description'      => (string) $item->description,
+			'design'           => is_scalar( $design ) ? (string) $design : '',
+			'dropdown_width'   => is_scalar( $width ) ? (string) $width : '',
+			'dropdown_height'  => is_scalar( $height ) ? (string) $height : '',
+			'dropdown_padding' => is_scalar( $padding ) ? (string) $padding : '',
+			'html_block_id'    => is_numeric( $block_id ) ? (int) $block_id : 0,
+			'mega_menu'        => self::extract_mega_menu( $item_id ),
 		);
 	}
 
@@ -556,6 +875,11 @@ trait Royal_Publisher_Site_Tools {
 			return $mega_menu;
 		}
 
+		$theme_fields = self::parse_theme_menu_fields_param( $request );
+		if ( is_wp_error( $theme_fields ) ) {
+			return $theme_fields;
+		}
+
 		$item_id = wp_update_nav_menu_item( $menu_id, 0, wp_slash( $args ) );
 		if ( is_wp_error( $item_id ) || ! $item_id ) {
 			$message = is_wp_error( $item_id ) ? $item_id->get_error_message() : __( 'The menu item could not be created.', 'royal-publisher' );
@@ -569,6 +893,9 @@ trait Royal_Publisher_Site_Tools {
 		if ( null !== $mega_menu ) {
 			update_post_meta( $item_id, '_rpub_mega_menu', $mega_menu );
 			do_action( 'rpub_save_menu_item_mega_menu', $item_id, $mega_menu, $menu_id );
+		}
+		if ( ! empty( $theme_fields ) || ( is_array( $mega_menu ) && ! empty( $mega_menu['enabled'] ) ) ) {
+			self::apply_theme_menu_fields( $item_id, $theme_fields, $mega_menu );
 		}
 
 		self::log( 'create_menu_item', 'success', $item_id, $menu->slug );
@@ -745,8 +1072,41 @@ trait Royal_Publisher_Site_Tools {
 			$has_work = true;
 		}
 
+		$theme_fields = self::parse_theme_menu_fields_param( $request );
+		if ( is_wp_error( $theme_fields ) ) {
+			return $theme_fields;
+		}
+		if ( ! empty( $theme_fields ) ) {
+			$has_work = true;
+		}
+
+		$unknown_fields  = self::unknown_menu_item_fields( $request, false );
+		$accepted_fields = self::menu_item_accepted_fields( false );
+
 		if ( ! $has_work ) {
-			return self::error( 'rpub_nothing_to_update', __( 'No updatable fields were provided.', 'royal-publisher' ), 422 );
+			if ( ! empty( $unknown_fields ) ) {
+				$msg = sprintf(
+					/* translators: 1: unknown field names, 2: accepted field names. */
+					__( 'No updatable fields were provided. Unknown field(s): %1$s. Accepted fields: %2$s.', 'royal-publisher' ),
+					implode( ', ', $unknown_fields ),
+					implode( ', ', $accepted_fields )
+				);
+			} else {
+				$msg = sprintf(
+					/* translators: %s: accepted field names. */
+					__( 'No updatable fields were provided. Accepted fields: %s.', 'royal-publisher' ),
+					implode( ', ', $accepted_fields )
+				);
+			}
+			return self::error(
+				'rpub_nothing_to_update',
+				$msg,
+				422,
+				array(
+					'unknown_fields'  => $unknown_fields,
+					'accepted_fields' => $accepted_fields,
+				)
+			);
 		}
 
 		if ( $has_non_meta ) {
@@ -761,9 +1121,17 @@ trait Royal_Publisher_Site_Tools {
 			update_post_meta( $item_id, '_rpub_mega_menu', $mega_menu );
 			do_action( 'rpub_save_menu_item_mega_menu', $item_id, $mega_menu, $menu_id );
 		}
+		if ( ! empty( $theme_fields ) || ( is_array( $mega_menu ) && ! empty( $mega_menu['enabled'] ) ) ) {
+			self::apply_theme_menu_fields( $item_id, $theme_fields, $mega_menu );
+		}
 
 		self::log( 'update_menu_item', 'success', $item_id, $menu->slug );
-		return self::ok( array( 'item' => self::get_formatted_menu_item( $item_id, $menu_id ) ) );
+		$response = array( 'item' => self::get_formatted_menu_item( $item_id, $menu_id ) );
+		if ( ! empty( $unknown_fields ) ) {
+			$response['ignored_unknown_fields'] = $unknown_fields;
+			$response['accepted_fields']        = $accepted_fields;
+		}
+		return self::ok( $response );
 	}
 
 	public static function route_delete_menu_item( $request ) {
@@ -1043,6 +1411,34 @@ trait Royal_Publisher_Site_Tools {
 			&& is_object( \Elementor\Plugin::$instance->widgets_manager );
 	}
 
+	private static function regenerate_elementor_css( $post_id ) {
+		$post_id = absint( $post_id );
+		if ( $post_id < 1 ) {
+			return 'skipped';
+		}
+		delete_post_meta( $post_id, '_elementor_css' );
+		delete_post_meta( $post_id, '_elementor_element_cache' );
+		if ( ! class_exists( '\Elementor\Core\Files\CSS\Post' ) ) {
+			return 'meta_cleared';
+		}
+		try {
+			$css_file = \Elementor\Core\Files\CSS\Post::create( $post_id );
+			if ( is_object( $css_file ) ) {
+				if ( method_exists( $css_file, 'delete' ) ) {
+					$css_file->delete();
+				}
+				if ( method_exists( $css_file, 'update' ) ) {
+					$css_file->update();
+					return 'regenerated';
+				}
+				return 'cleared';
+			}
+		} catch ( Throwable $e ) {
+			return 'cleared';
+		}
+		return 'meta_cleared';
+	}
+
 	private static function normalize_control_value( $value, $depth = 0 ) {
 		if ( $depth > 3 ) {
 			return null;
@@ -1051,7 +1447,7 @@ trait Royal_Publisher_Site_Tools {
 			return $value;
 		}
 		if ( is_string( $value ) ) {
-			return mb_strlen( $value ) > 500 ? mb_substr( $value, 0, 500 ) : $value;
+			return mb_strlen( $value ) > 300 ? mb_substr( $value, 0, 300 ) : $value;
 		}
 		if ( is_array( $value ) ) {
 			$out   = array();
@@ -1060,7 +1456,7 @@ trait Royal_Publisher_Site_Tools {
 				if ( $count >= 100 ) {
 					break;
 				}
-				if ( is_object( $v ) || $v instanceof Closure ) {
+				if ( is_object( $v ) || $v instanceof Closure || is_resource( $v ) ) {
 					continue;
 				}
 				$out[ $k ] = self::normalize_control_value( $v, $depth + 1 );
@@ -1084,9 +1480,11 @@ trait Royal_Publisher_Site_Tools {
 		if ( in_array( $type, $skip_types, true ) ) {
 			return null;
 		}
-		$options = array();
-		if ( isset( $control['options'] ) && is_array( $control['options'] ) ) {
-			$normalized_opts = self::normalize_control_value( $control['options'], 0 );
+		$options           = array();
+		$skip_option_types = array( 'font', 'icons', 'icon' );
+		if ( ! in_array( $type, $skip_option_types, true ) && isset( $control['options'] ) && is_array( $control['options'] ) ) {
+			$slice           = count( $control['options'] ) > 100 ? array_slice( $control['options'], 0, 100, true ) : $control['options'];
+			$normalized_opts = self::normalize_control_value( $slice, 0 );
 			if ( is_array( $normalized_opts ) ) {
 				$options = $normalized_opts;
 			}
@@ -1103,15 +1501,40 @@ trait Royal_Publisher_Site_Tools {
 		}
 		if ( $include_fields && 'repeater' === $type && isset( $control['fields'] ) && is_array( $control['fields'] ) ) {
 			$fields = array();
+			$count  = 0;
 			foreach ( $control['fields'] as $field ) {
+				if ( $count >= 50 ) {
+					break;
+				}
 				$formatted_field = self::format_elementor_control( $field, false );
 				if ( null !== $formatted_field ) {
 					$fields[] = $formatted_field;
+					++$count;
 				}
 			}
 			$entry['fields'] = $fields;
 		}
 		return $entry;
+	}
+
+	private static function parse_bool_query_flag( $value ) {
+		if ( null === $value || '' === $value ) {
+			return null;
+		}
+		if ( is_bool( $value ) ) {
+			return $value;
+		}
+		if ( ! is_scalar( $value ) ) {
+			return null;
+		}
+		$val = strtolower( trim( (string) $value ) );
+		if ( in_array( $val, array( '1', 'true', 'yes' ), true ) ) {
+			return true;
+		}
+		if ( in_array( $val, array( '0', 'false', 'no' ), true ) ) {
+			return false;
+		}
+		return null;
 	}
 
 	public static function route_elementor_widgets( $request ) {
@@ -1152,15 +1575,42 @@ trait Royal_Publisher_Site_Tools {
 			}
 		}
 
-		$raw_include_controls = $request->get_param( 'include_controls' );
-		$include_controls     = true;
-		if ( null !== $raw_include_controls && '' !== $raw_include_controls ) {
-			$val              = strtolower( trim( (string) $raw_include_controls ) );
-			$include_controls = ! in_array( $val, array( '0', 'false', 'no' ), true );
+		// Default to lightweight metadata only; include controls only when explicitly requested or filtering specific widget(s).
+		$controls_flag = self::parse_bool_query_flag( $request->get_param( 'controls' ) );
+		if ( null === $controls_flag ) {
+			$controls_flag = self::parse_bool_query_flag( $request->get_param( 'include_controls' ) );
 		}
+		$include_controls = ( null !== $controls_flag ) ? $controls_flag : ! empty( $widget_filter );
+
+		$raw_page = $request->get_param( 'page' );
+		if ( null !== $raw_page && '' !== $raw_page && ( ! is_scalar( $raw_page ) || ! is_numeric( $raw_page ) ) ) {
+			return self::error( 'rpub_invalid_pagination', __( 'page must be a positive integer.', 'royal-publisher' ), 422 );
+		}
+		$page = ( null === $raw_page || '' === $raw_page ) ? 1 : max( 1, absint( $raw_page ) );
+
+		$raw_limit = $request->get_param( 'limit' );
+		if ( null === $raw_limit || '' === $raw_limit ) {
+			$raw_limit = $request->get_param( 'per_page' );
+		}
+		$max_limit     = $include_controls ? 25 : 500;
+		$default_limit = $include_controls ? ( ! empty( $widget_filter ) ? 25 : 10 ) : 200;
+		if ( null !== $raw_limit && '' !== $raw_limit && ( ! is_scalar( $raw_limit ) || ! is_numeric( $raw_limit ) ) ) {
+			return self::error(
+				'rpub_invalid_pagination',
+				sprintf(
+					/* translators: %d: maximum limit value. */
+					__( 'limit must be an integer between 1 and %d.', 'royal-publisher' ),
+					$max_limit
+				),
+				422
+			);
+		}
+		$limit = ( null === $raw_limit || '' === $raw_limit ) ? $default_limit : max( 1, min( $max_limit, absint( $raw_limit ) ) );
 
 		$widget_types = \Elementor\Plugin::$instance->widgets_manager->get_widget_types();
-		$widgets      = array();
+		$matched      = array();
+
+		$widget_filter_lower = array_map( 'strtolower', $widget_filter );
 
 		if ( is_array( $widget_types ) ) {
 			foreach ( $widget_types as $slug => $widget ) {
@@ -1171,46 +1621,85 @@ trait Royal_Publisher_Site_Tools {
 				$title      = method_exists( $widget, 'get_title' ) ? (string) $widget->get_title() : $name;
 				$categories = method_exists( $widget, 'get_categories' ) ? array_values( array_map( 'strval', (array) $widget->get_categories() ) ) : array();
 
-				if ( ! empty( $widget_filter ) && ! in_array( $name, $widget_filter, true ) ) {
+				if ( ! empty( $widget_filter_lower ) && ! in_array( strtolower( $name ), $widget_filter_lower, true ) && ! in_array( strtolower( (string) $slug ), $widget_filter_lower, true ) ) {
 					continue;
 				}
 				if ( '' !== $category && ! in_array( $category, $categories, true ) ) {
 					continue;
 				}
-				if ( '' !== $search && false === strpos( strtolower( $name ), $search ) && false === strpos( strtolower( $title ), $search ) ) {
-					continue;
-				}
-
-				$controls = array();
-				if ( $include_controls && method_exists( $widget, 'get_controls' ) ) {
-					try {
-						$raw_controls = $widget->get_controls();
-						if ( is_array( $raw_controls ) ) {
-							foreach ( $raw_controls as $ctrl ) {
-								$formatted = self::format_elementor_control( $ctrl, true );
-								if ( null !== $formatted ) {
-									$controls[] = $formatted;
-								}
-							}
-						}
-					} catch ( Throwable $e ) {
-						$controls = array();
+				if ( '' !== $search ) {
+					$cat_haystack = strtolower( implode( ' ', $categories ) );
+					if ( false === strpos( strtolower( $name ), $search )
+						&& false === strpos( strtolower( $title ), $search )
+						&& false === strpos( $cat_haystack, $search ) ) {
+						continue;
 					}
 				}
 
-				$widgets[] = array(
+				$matched[] = array(
 					'widget_type' => $name,
 					'title'       => $title,
 					'categories'  => $categories,
 					'icon'        => method_exists( $widget, 'get_icon' ) ? (string) $widget->get_icon() : '',
-					'controls'    => $controls,
+					'widget'      => $widget,
 				);
 			}
+		}
+
+		usort(
+			$matched,
+			function ( $a, $b ) {
+				return strcmp( $a['widget_type'], $b['widget_type'] );
+			}
+		);
+
+		$total       = count( $matched );
+		$total_pages = $total > 0 ? (int) ceil( $total / $limit ) : 0;
+		$offset      = ( $page - 1 ) * $limit;
+		$page_slice  = array_slice( $matched, $offset, $limit );
+		unset( $matched, $widget_types );
+
+		$widgets = array();
+		foreach ( $page_slice as $item ) {
+			$entry = array(
+				'widget_type' => $item['widget_type'],
+				'title'       => $item['title'],
+				'categories'  => $item['categories'],
+				'icon'        => $item['icon'],
+			);
+
+			if ( $include_controls && method_exists( $item['widget'], 'get_controls' ) ) {
+				$controls = array();
+				try {
+					$raw_controls = $item['widget']->get_controls();
+					if ( is_array( $raw_controls ) ) {
+						foreach ( $raw_controls as $ctrl ) {
+							$formatted = self::format_elementor_control( $ctrl, true );
+							if ( null !== $formatted ) {
+								$controls[] = $formatted;
+							}
+						}
+					}
+					unset( $raw_controls );
+				} catch ( Throwable $e ) {
+					$controls = array();
+				}
+				$entry['controls'] = $controls;
+			}
+
+			$widgets[] = $entry;
 		}
 
 		return self::ok(
 			array(
 				'elementor_version' => defined( 'ELEMENTOR_VERSION' ) ? (string) ELEMENTOR_VERSION : '',
+				'controls_included' => $include_controls,
+				'total'             => $total,
+				'total_pages'       => $total_pages,
+				'page'              => $page,
+				'limit'             => $limit,
+				'per_page'          => $limit,
+				'has_more'          => ( $page < $total_pages ),
 				'count'             => count( $widgets ),
 				'widgets'           => $widgets,
 			)

@@ -4,7 +4,7 @@
  * Plugin URI:        https://github.com/Royal-Technologies/royal-publisher
  * Update URI:        https://github.com/Royal-Technologies/royal-publisher
  * Description:       Private REST API for creating and editing WordPress posts (draft, scheduled, or published when enabled) and uploading featured images with a scoped API key. No delete endpoint.
- * Version:           26.12.27.3
+ * Version:           26.12.27.7
  * Author:            Royal Technologies
  * Author URI:        https://www.royaltechbd.com/
  * License:           GPL-2.0-or-later
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'RPUB_VERSION', '26.12.27.3' );
+define( 'RPUB_VERSION', '26.12.27.7' );
 define( 'RPUB_FILE', __FILE__ );
 define( 'RPUB_OPTION', 'rpub_settings' );
 define( 'RPUB_LOG_OPTION', 'rpub_log' );
@@ -61,6 +61,7 @@ final class Royal_Publisher {
 
 	public static function init() {
 		add_action( 'init', array( __CLASS__, 'init_updater' ) );
+		add_action( 'template_redirect', array( __CLASS__, 'maybe_render_public_api_docs' ), 0 );
 		add_action( 'rest_api_init', array( __CLASS__, 'register_routes' ) );
 		add_action( 'admin_menu', array( __CLASS__, 'admin_menu' ) );
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_assets' ) );

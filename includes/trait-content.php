@@ -811,6 +811,25 @@ trait Royal_Publisher_Content {
 		return $sanitized;
 	}
 
+	private static function apply_meta_updates( $post_id, $meta_updates ) {
+		$updated_keys      = array();
+		$elementor_touched = false;
+		if ( is_array( $meta_updates ) && ! empty( $meta_updates ) ) {
+			foreach ( $meta_updates as $meta_key => $meta_val ) {
+				update_post_meta( (int) $post_id, $meta_key, wp_slash( $meta_val ) );
+				$updated_keys[] = $meta_key;
+				if ( 0 === strpos( $meta_key, '_elementor_' ) ) {
+					$elementor_touched = true;
+				}
+			}
+		}
+		$elementor_css = $elementor_touched ? self::regenerate_elementor_css( (int) $post_id ) : null;
+		return array(
+			'updated'       => $updated_keys,
+			'elementor_css' => $elementor_css,
+		);
+	}
+
 	private static function post_summary( $post ) {
 		$categories = array();
 		if ( self::post_type_supports_taxonomy( $post->post_type, 'category' ) ) {

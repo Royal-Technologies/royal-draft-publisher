@@ -142,6 +142,11 @@ trait Royal_Publisher_Posts {
 			return $page_template;
 		}
 
+		$meta_updates = self::parse_meta_fields_param( $request, $settings, 0 );
+		if ( is_wp_error( $meta_updates ) ) {
+			return $meta_updates;
+		}
+
 		$post_date = self::parse_post_date( $request, true );
 		if ( is_wp_error( $post_date ) ) {
 			return $post_date;
@@ -232,12 +237,22 @@ trait Royal_Publisher_Posts {
 			return $taxonomy_apply;
 		}
 
+		$meta_result = self::apply_meta_updates( $post_id, $meta_updates );
+
 		self::log( $create_log_action, 'success', $post_id, $slug );
-		return self::ok( array(
+		$response = array(
 			'post'       => self::post_summary( get_post( $post_id ) ),
 			'seo'        => $seo,
 			'idempotent' => false,
-		), 201 );
+		);
+		if ( is_array( $meta_updates ) ) {
+			$response['meta_updated']  = $meta_result['updated'];
+			$response['rejected_keys'] = array();
+		}
+		if ( null !== $meta_result['elementor_css'] ) {
+			$response['elementor_css'] = $meta_result['elementor_css'];
+		}
+		return self::ok( $response, 201 );
 	}
 
 	public static function route_items( $request ) {
@@ -631,13 +646,7 @@ trait Royal_Publisher_Posts {
 		}
 		$seo = $has_non_meta ? self::apply_seo( $post->ID, $request ) : array( 'plugin' => self::seo_plugin(), 'written' => array(), 'warning' => null );
 
-		$meta_updated_keys = array();
-		if ( is_array( $meta_updates ) && ! empty( $meta_updates ) ) {
-			foreach ( $meta_updates as $meta_key => $meta_val ) {
-				update_post_meta( $post->ID, $meta_key, wp_slash( $meta_val ) );
-				$meta_updated_keys[] = $meta_key;
-			}
-		}
+		$meta_result = self::apply_meta_updates( $post->ID, $meta_updates );
 
 		self::log( $update_log_action, 'success', $post->ID, $final_slug );
 		$response = array(
@@ -645,8 +654,11 @@ trait Royal_Publisher_Posts {
 			'seo'  => $seo,
 		);
 		if ( is_array( $meta_updates ) ) {
-			$response['meta_updated']  = $meta_updated_keys;
+			$response['meta_updated']  = $meta_result['updated'];
 			$response['rejected_keys'] = array();
+		}
+		if ( null !== $meta_result['elementor_css'] ) {
+			$response['elementor_css'] = $meta_result['elementor_css'];
 		}
 		return self::ok( $response );
 	}

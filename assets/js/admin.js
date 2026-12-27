@@ -15,7 +15,7 @@
 	// Instant client-side tab switching with URL sync and no-JS fallback.
 	var tabLinks = Array.prototype.slice.call(document.querySelectorAll('.rpub-tabs .rpub-tab[data-tab]'));
 	var tabPanels = Array.prototype.slice.call(document.querySelectorAll('.rpub-tab-panel[data-tab-panel]'));
-	var validTabs = ['dashboard', 'settings', 'activity', 'about'];
+	var validTabs = ['dashboard', 'settings', 'activity', 'api', 'about'];
 
 	function tabFromLocation() {
 		try {
@@ -136,6 +136,13 @@
 	var allowTaxonomyManagementInput = document.getElementById('rpub-allow-taxonomy-management');
 	var managedTaxWrap = document.getElementById('rpub-managed-tax-wrap');
 	var allowElementorDiscoveryInput = document.getElementById('rpub-allow-elementor-discovery');
+	var allowPublicDocsInput = document.getElementById('rpub-allow-public-docs');
+	var publicDocsBar = document.getElementById('rpub-public-docs-bar');
+	var publicDocsBadge = document.getElementById('rpub-public-docs-badge');
+	var publicDocsEnableLink = document.getElementById('rpub-public-docs-enable-link');
+	var publicDocsControls = document.getElementById('rpub-public-docs-controls');
+	var publicDocsUrlInput = document.getElementById('rpub-public-docs-url-input');
+	var publicDocsOpenLink = document.getElementById('rpub-public-docs-open-link');
 	var allowRawHtmlInput = document.getElementById('rpub-allow-raw-html');
 	var rawHtmlWarn = document.getElementById('rpub-raw-html-warn');
 	var scheduleEnabledInput = document.getElementById('rpub-schedule-enabled');
@@ -862,6 +869,34 @@
 		if (allowElementorDiscoveryInput && typeof data.allow_elementor_discovery === 'boolean') {
 			allowElementorDiscoveryInput.checked = data.allow_elementor_discovery;
 		}
+		if (allowPublicDocsInput && typeof data.allow_public_docs === 'boolean') {
+			allowPublicDocsInput.checked = data.allow_public_docs;
+		}
+		if (typeof data.allow_public_docs === 'boolean') {
+			var pubOn = data.allow_public_docs;
+			if (publicDocsBar) {
+				publicDocsBar.classList.toggle('rpub-public-docs-bar--on', pubOn);
+			}
+			if (publicDocsBadge) {
+				publicDocsBadge.classList.toggle('rpub-badge--success', pubOn);
+				publicDocsBadge.classList.toggle('rpub-badge--muted', !pubOn);
+				publicDocsBadge.textContent = pubOn ? (i18n.publicLinkActive || 'Public Link Active') : (i18n.publicLinkOff || 'Public Link Off');
+			}
+			if (publicDocsEnableLink) {
+				publicDocsEnableLink.hidden = pubOn;
+			}
+			if (publicDocsControls) {
+				publicDocsControls.hidden = !pubOn;
+			}
+			if (data.public_docs_url) {
+				if (publicDocsUrlInput) {
+					publicDocsUrlInput.value = data.public_docs_url;
+				}
+				if (publicDocsOpenLink) {
+					publicDocsOpenLink.href = data.public_docs_url;
+				}
+			}
+		}
 		syncManagedTaxVisibility();
 		if (allowRawHtmlInput && typeof data.allow_raw_html === 'boolean') {
 			allowRawHtmlInput.checked = data.allow_raw_html;
@@ -1487,6 +1522,7 @@
 				allow_taxonomy_management: allowTaxonomyManagementInput && allowTaxonomyManagementInput.checked ? '1' : '0',
 				'allowed_managed_taxonomies[]': getCheckedManagedTaxonomySlugs(),
 				allow_elementor_discovery: allowElementorDiscoveryInput && allowElementorDiscoveryInput.checked ? '1' : '0',
+				allow_public_docs: allowPublicDocsInput && allowPublicDocsInput.checked ? '1' : '0',
 				allow_raw_html: allowRawHtmlInput && allowRawHtmlInput.checked ? '1' : '0'
 			};
 			setBtnLoading(saveBtn, true, i18n.saving || 'Saving...');
@@ -1783,4 +1819,28 @@
 			});
 		});
 	}
+
+	document.querySelectorAll('[data-copy-target]').forEach(function (btn) {
+		btn.addEventListener('click', function () {
+			var targetId = btn.dataset.copyTarget || '';
+			var targetEl = targetId ? document.getElementById(targetId) : null;
+			if (!targetEl) {
+				return;
+			}
+			var value = (targetEl.tagName === 'INPUT' || targetEl.tagName === 'TEXTAREA') ? targetEl.value : targetEl.textContent;
+			copyText(value || '').then(function () {
+				var msg = i18n.snippetCopied || 'Copied to clipboard.';
+				if (targetId === 'rpub-docs-api-base') {
+					msg = i18n.baseCopied || 'API base URL copied.';
+				} else if (targetId === 'rpub-public-docs-url-input') {
+					msg = i18n.linkCopied || 'Public API Docs link copied.';
+				}
+				showToast('success', msg);
+			}).catch(function () {
+				if (typeof targetEl.select === 'function') {
+					targetEl.select();
+				}
+			});
+		});
+	});
 })();

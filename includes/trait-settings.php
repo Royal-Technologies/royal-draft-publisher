@@ -43,6 +43,7 @@ trait Royal_Publisher_Settings {
 			'allow_taxonomy_management'  => false,
 			'allowed_managed_taxonomies' => array(),
 			'allow_elementor_discovery'  => false,
+			'allow_public_docs'          => false,
 		);
 	}
 
@@ -541,8 +542,37 @@ trait Royal_Publisher_Settings {
 		return __( 'Custom Statuses', 'royal-publisher' );
 	}
 
+	private static function maybe_migrate_legacy_settings() {
+		$legacy = get_option( 'rdp_settings', false );
+		if ( ! is_array( $legacy ) || empty( $legacy ) ) {
+			return array();
+		}
+		$defaults = self::defaults();
+		$migrated = $defaults;
+		// Never silently re-enable or reuse a legacy API key hash across the rename.
+		$skip_keys = array( 'enabled', 'key_hash', 'key_prefix', 'key_created' );
+		foreach ( $defaults as $key => $default_val ) {
+			if ( in_array( $key, $skip_keys, true ) ) {
+				continue;
+			}
+			if ( array_key_exists( $key, $legacy ) ) {
+				$migrated[ $key ] = $legacy[ $key ];
+			}
+		}
+		$existing = get_option( RPUB_OPTION, false );
+		if ( false === $existing ) {
+			add_option( RPUB_OPTION, $migrated, '', false );
+		} elseif ( ! is_array( $existing ) || empty( $existing ) ) {
+			update_option( RPUB_OPTION, $migrated, false );
+		}
+		return $migrated;
+	}
+
 	private static function settings() {
-		$saved = get_option( RPUB_OPTION, array() );
+		$saved = get_option( RPUB_OPTION, false );
+		if ( false === $saved || ! is_array( $saved ) || empty( $saved ) ) {
+			$saved = self::maybe_migrate_legacy_settings();
+		}
 		if ( ! is_array( $saved ) ) {
 			$saved = array();
 		}

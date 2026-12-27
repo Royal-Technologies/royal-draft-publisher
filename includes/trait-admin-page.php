@@ -115,6 +115,10 @@ trait Royal_Publisher_Admin_Page {
 					'logCleared'           => __( 'Activity log cleared.', 'royal-publisher' ),
 					'limitReset'           => __( 'Hourly API request counter reset to 0.', 'royal-publisher' ),
 					'baseCopied'         => __( 'API base URL copied.', 'royal-publisher' ),
+					'snippetCopied'      => __( 'Copied to clipboard.', 'royal-publisher' ),
+					'linkCopied'         => __( 'Public API Docs link copied.', 'royal-publisher' ),
+					'publicLinkActive'   => __( 'Public Link Active', 'royal-publisher' ),
+					'publicLinkOff'      => __( 'Public Link Off', 'royal-publisher' ),
 					'errorTitle'         => __( 'Could not complete action', 'royal-publisher' ),
 					'requestFailed'      => __( 'Something went wrong. Please try again.', 'royal-publisher' ),
 					'keyModalTitle'      => __( 'Your API Key is Ready', 'royal-publisher' ),
@@ -267,6 +271,8 @@ trait Royal_Publisher_Admin_Page {
 				'allow_taxonomy_management'  => ! empty( $settings['allow_taxonomy_management'] ),
 				'allowed_managed_taxonomies' => self::active_allowed_managed_taxonomies( $settings ),
 				'allow_elementor_discovery'  => ! empty( $settings['allow_elementor_discovery'] ),
+				'allow_public_docs'          => ! empty( $settings['allow_public_docs'] ),
+				'public_docs_url'            => self::public_docs_url(),
 				'api_base'                   => rest_url( RPUB_NAMESPACE ),
 				'log'                    => array_slice( self::log_entries(), 0, 50 ),
 			),
@@ -996,6 +1002,914 @@ trait Royal_Publisher_Admin_Page {
 		<?php
 	}
 
+	public static function public_docs_url() {
+		return add_query_arg( 'rpub_api_docs', '1', home_url( '/' ) );
+	}
+
+	private static function api_docs_badge( $enabled, $label_on = null, $label_off = null ) {
+		if ( null === $label_on ) {
+			$label_on = __( 'Enabled', 'royal-publisher' );
+		}
+		if ( null === $label_off ) {
+			$label_off = __( 'Disabled', 'royal-publisher' );
+		}
+		$cls  = $enabled ? 'rpub-badge rpub-badge--success' : 'rpub-badge rpub-badge--muted';
+		$text = $enabled ? $label_on : $label_off;
+		return '<span class="' . esc_attr( $cls ) . '">' . esc_html( $text ) . '</span>';
+	}
+
+	private static function api_docs_data( $args ) {
+		$is_public                 = ! empty( $args['is_public'] );
+		$api_base                  = isset( $args['api_base'] ) ? (string) $args['api_base'] : rest_url( RPUB_NAMESPACE );
+		$base_clean                = untrailingslashit( $api_base );
+		$default_post_type         = $is_public ? '<post_type>' : (string) $args['default_post_type'];
+		$default_status            = $is_public ? 'draft' : (string) $args['default_status'];
+		$hourly_limit              = $is_public ? 0 : (int) $args['hourly_limit'];
+		$max_image_mb              = $is_public ? 0 : (int) $args['max_image_mb'];
+		$meta_max_length           = $is_public ? 0 : (int) $args['meta_max_length'];
+		$auto_create_terms         = ! $is_public && ! empty( $args['auto_create_terms'] );
+		$allow_raw_html            = ! $is_public && ! empty( $args['allow_raw_html'] );
+		$relax_featured            = ! $is_public && ! empty( $args['relax_featured'] );
+		$allow_create              = ! $is_public && ! empty( $args['allow_create'] );
+		$allow_edit                = ! $is_public && ! empty( $args['allow_edit'] );
+		$allow_edit_published      = ! $is_public && ! empty( $args['allow_edit_published'] );
+		$allow_menu_management     = ! $is_public && ! empty( $args['allow_menu_management'] );
+		$allow_taxonomy_management = ! $is_public && ! empty( $args['allow_taxonomy_management'] );
+		$allow_elementor_discovery = ! $is_public && ! empty( $args['allow_elementor_discovery'] );
+		$elementor_active          = ! $is_public && ! empty( $args['elementor_active'] );
+
+		$opt_in_badge = self::api_docs_badge( false, '', __( 'Opt-in', 'royal-publisher' ) );
+		$always_badge = self::api_docs_badge( true, __( 'Always on', 'royal-publisher' ) );
+		$core_badge   = self::api_docs_badge( true, __( 'Core', 'royal-publisher' ) );
+
+		$rules = array(
+			array(
+				'title' => __( 'Authentication & Key Hygiene', 'royal-publisher' ),
+				'desc'  => __( 'Send your key in the X-RPUB-API-Key header or Authorization: Bearer <key>. Never pass the key in query parameters. Only a SHA-256 hash is stored and verified with hash_equals(). 20 failed attempts from the same IP trigger a 15-minute lockout (HTTP 429).', 'royal-publisher' ),
+				'tags'  => array( 'X-RPUB-API-Key', 'Bearer', 'SHA-256' ),
+			),
+			array(
+				'title' => __( 'HTTPS & Author Scope', 'royal-publisher' ),
+				'desc'  => __( 'All REST endpoints require HTTPS (is_ssl()); HTTP requests are rejected with HTTP 403. Requests execute as the configured WordPress author account, and edit/publish capabilities are checked dynamically for each enabled post type.', 'royal-publisher' ),
+				'tags'  => array( 'HTTPS', 'HTTP 403' ),
+			),
+			array(
+				'title' => __( 'Hourly Rate Limit', 'royal-publisher' ),
+				'desc'  => $is_public
+					? __( 'Requests are limited per UTC hour bucket (configurable 10–5,000 in Settings, default 120). Exceeding the budget returns HTTP 429 with rate_limit_per_hour, rate_limit_used, and retry_after seconds. Check live quota via GET /ping.', 'royal-publisher' )
+					: sprintf(
+						/* translators: %d: configured hourly request limit. */
+						__( 'Current limit: %d requests per UTC hour bucket (configurable 10–5,000 in Settings). Exceeding the budget returns HTTP 429 with rate_limit_per_hour, rate_limit_used, and retry_after seconds. Check live quota via GET /ping.', 'royal-publisher' ),
+						$hourly_limit
+					),
+				'tags'  => $is_public
+					? array( __( '10–5,000 req / hour', 'royal-publisher' ), 'UTC' )
+					: array( sprintf( __( '%d req / hour', 'royal-publisher' ), $hourly_limit ), 'UTC' ),
+			),
+			array(
+				'title' => __( 'Post Types, Statuses & Delete Safety', 'royal-publisher' ),
+				'desc'  => __( 'Only post types and statuses enabled in Settings may be created, read, or updated. Supported statuses are draft, future, and opt-in publish. private, pending, and trash are always blocked. Changing an existing item\'s post_type is rejected. No post delete or trash endpoint exists.', 'royal-publisher' ),
+				'tags'  => array( 'draft', 'future', 'publish' ),
+			),
+			array(
+				'title' => __( 'Slugs & Idempotency', 'royal-publisher' ),
+				'desc'  => __( 'Slugs must use lowercase letters, numbers, and single dashes only (max 200 chars); duplicate slugs return HTTP 409. client_request_id must be 8–128 characters ([A-Za-z0-9_-]) and safely returns the original record on retries instead of creating duplicates.', 'royal-publisher' ),
+				'tags'  => array( '^[a-z0-9-]+$', 'client_request_id' ),
+			),
+			array(
+				'title' => __( 'Content, Title & Sanitization', 'royal-publisher' ),
+				'desc'  => $allow_raw_html
+					? __( 'Title: 1–300 chars. Content: required, max 500,000 chars. Trusted raw HTML mode is currently ACTIVE (unfiltered_html author): raw HTML, <style>, and <script> are preserved in content and whitelisted meta strings.', 'royal-publisher' )
+					: __( 'Title: 1–300 chars. Content: required, max 500,000 chars. Shortcodes are stripped and HTML is sanitized with wp_kses_post() and a safe core Gutenberg block whitelist unless raw HTML mode is enabled for an unfiltered_html author.', 'royal-publisher' ),
+				'tags'  => array( 'max 300 title', 'max 500k content' ),
+			),
+			array(
+				'title' => __( 'Scheduling & post_date Rules', 'royal-publisher' ),
+				'desc'  => __( 'post_date must be formatted as Y-m-d H:i:s in the site timezone. Status "future" strictly requires a date at least 2 minutes (120s) ahead so WordPress never auto-publishes immediately. Status "publish" rejects future dates more than 2 minutes ahead (HTTP 422).', 'royal-publisher' ),
+				'tags'  => array( 'Y-m-d H:i:s', '> 120s buffer' ),
+			),
+			array(
+				'title' => __( 'Media Uploads & Featured Image Rule', 'royal-publisher' ),
+				'desc'  => $is_public
+					? __( 'Upload via multipart field "file" (JPG, PNG, or WebP only, configurable 1–20 MB, default 5 MB). Filenames must match ^[a-z0-9][a-z0-9_-]*\\.(jpg|jpeg|png|webp)$ (no dots in stem). Existing filenames return HTTP 409 with no silent renames. Featured image filename stem must match the post slug unless relaxed in Settings.', 'royal-publisher' )
+					: sprintf(
+						/* translators: 1: max image MB, 2: filename matching rule description. */
+						__( 'Upload via multipart field "file" (JPG, PNG, or WebP only, max %1$d MB). Filenames must match ^[a-z0-9][a-z0-9_-]*\\.(jpg|jpeg|png|webp)$ (no dots in stem). Existing filenames return HTTP 409 with no silent renames. %2$s', 'royal-publisher' ),
+						$max_image_mb,
+						$relax_featured
+							? __( 'Featured image filename check is currently RELAXED (does not need to match post slug).', 'royal-publisher' )
+							: __( 'Featured image filename stem must exactly match the post slug.', 'royal-publisher' )
+					),
+				'tags'  => $is_public
+					? array( 'JPG/PNG/WebP', __( '1–20 MB max', 'royal-publisher' ) )
+					: array( 'JPG/PNG/WebP', sprintf( '%d MB max', $max_image_mb ) ),
+			),
+			array(
+				'title' => __( 'Categories, Tags & Custom Taxonomies', 'royal-publisher' ),
+				'desc'  => $auto_create_terms
+					? __( 'category_slugs (max 10) is required when the post type supports category; tags (max 20) are optional when supported. Custom taxonomies accept existing or new slugs via <taxonomy>_slugs or taxonomies (never both, max 20 slugs each). Auto-create terms is currently ENABLED.', 'royal-publisher' )
+					: __( 'category_slugs (max 10) is required when the post type supports category and terms must already exist (unless term auto-creation is enabled). tags (max 20) may be created automatically when supported. Enabled custom taxonomies accept existing term slugs via <taxonomy>_slugs or taxonomies (never both, max 20 slugs each). Pass [] on update to clear.', 'royal-publisher' ),
+				'tags'  => array( 'category_slugs', 'taxonomies' ),
+			),
+			array(
+				'title' => __( 'Custom Meta & Page Templates', 'royal-publisher' ),
+				'desc'  => $is_public
+					? __( 'meta_fields must be a JSON object (not a list) containing only whitelisted writable keys. Blocked or non-whitelisted keys fail atomically with HTTP 422 and rejected_keys. Max depth: 3, max array items: 100, max string length: 1,000–200,000 chars (default 10,000). Booleans are saved as "1"/"0". _wp_page_template is always blocked in meta_fields — use the dedicated page_template field instead.', 'royal-publisher' )
+					: sprintf(
+						/* translators: %s: formatted max meta character length. */
+						__( 'meta_fields must be a JSON object (not a list) containing only whitelisted writable keys. Blocked or non-whitelisted keys fail atomically with HTTP 422 and rejected_keys. Max depth: 3, max array items: 100, max string length: %s chars. Booleans are saved as "1"/"0". _wp_page_template is always blocked in meta_fields — use the dedicated page_template field instead.', 'royal-publisher' ),
+						number_format_i18n( $meta_max_length )
+					),
+				'tags'  => array( 'meta_fields', 'page_template' ),
+			),
+		);
+
+		$endpoints = array(
+			array(
+				'method' => 'GET',
+				'route'  => '/ping',
+				'status' => $always_badge,
+				'params' => __( 'No parameters.', 'royal-publisher' ),
+				'notes'  => __( 'Verifies key, author, allowed post types (with page_templates), statuses, permissions, custom/managed taxonomies, meta whitelists, SEO plugin, image limit, Elementor status, and live hourly quota.', 'royal-publisher' ),
+			),
+			array(
+				'method' => 'GET',
+				'route'  => '/categories',
+				'status' => $always_badge,
+				'params' => __( 'No parameters (returns up to 200 categories, including empty ones).', 'royal-publisher' ),
+				'notes'  => __( 'Returns id, name, slug, parent, and count for each category.', 'royal-publisher' ),
+			),
+			array(
+				'method' => 'POST',
+				'route'  => '/terms',
+				'status' => $is_public ? $opt_in_badge : self::api_docs_badge( $auto_create_terms ),
+				'params' => __( 'Required: name (1–200). Optional: taxonomy (default category; supports category, post_tag, enabled custom taxonomies), slug, parent (ID or slug, hierarchical only), description (≤1,000).', 'royal-publisher' ),
+				'notes'  => __( 'Idempotent by slug. Requires "Allow creating new categories & taxonomy terms".', 'royal-publisher' ),
+			),
+			array(
+				'method' => 'GET',
+				'route'  => '/items',
+				'status' => $always_badge,
+				'params' => __( 'Optional: post_type (default configured type), status (publish|draft|future|pending, default publish), page (default 1), per_page (1–200, default 100).', 'royal-publisher' ),
+				'notes'  => __( 'Paginated list ordered by ID ascending. Includes page_template, featured_image_url, whitelisted meta, total, and total_pages.', 'royal-publisher' ),
+			),
+			array(
+				'method' => 'GET',
+				'route'  => '/check-slug',
+				'status' => $always_badge,
+				'params' => __( 'Required: slug. Optional: post_type (checks all enabled post types when omitted).', 'royal-publisher' ),
+				'notes'  => __( 'Reports exists, matching posts, checked_post_types, and page_exists.', 'royal-publisher' ),
+			),
+			array(
+				'method' => 'POST',
+				'route'  => '/media',
+				'status' => $always_badge,
+				'params' => __( 'Multipart required: file (JPG/PNG/WebP). Optional: alt_text, title, caption, purpose (featured|inline), client_request_id.', 'royal-publisher' ),
+				'notes'  => __( 'No dots in filename stem, disables "-scaled" rename, returns HTTP 409 on exact duplicate filename.', 'royal-publisher' ),
+			),
+			array(
+				'method' => 'POST',
+				'route'  => '/posts',
+				'status' => $is_public ? $core_badge : self::api_docs_badge( $allow_create ),
+				'params' => __( 'Required: title, content, slug, client_request_id (+ category_slugs when supported). Optional: post_type, status, post_date, excerpt, tags, taxonomies or <tax>_slugs, page_template, featured_media_id, seo_title, meta_description, focus_keyword, meta_fields.', 'royal-publisher' ),
+				'notes'  => __( 'Returns HTTP 201 on create or HTTP 200 (idempotent: true) on retry. meta_fields are validated atomically before insert (returns meta_updated; _elementor_* writes regenerate Elementor CSS and report elementor_css).', 'royal-publisher' ),
+			),
+			array(
+				'method' => 'GET',
+				'route'  => '/posts/{id}',
+				'status' => $always_badge,
+				'params' => __( 'Path: id (integer).', 'royal-publisher' ),
+				'notes'  => __( 'Scoped to enabled post types (draft, pending, publish, future). Returns full summary, taxonomies, page_template, SEO, and whitelisted meta.', 'royal-publisher' ),
+			),
+			array(
+				'method' => 'POST',
+				'route'  => '/posts/{id}',
+				'status' => $is_public ? $core_badge : self::api_docs_badge( $allow_edit, $allow_edit_published ? __( 'Enabled (+Live)', 'royal-publisher' ) : __( 'Enabled', 'royal-publisher' ) ),
+				'params' => __( 'Optional: title, content, slug, excerpt, status, post_date, category_slugs, tags, taxonomies or <tax>_slugs, page_template, featured_media_id, seo_title, meta_description, focus_keyword, meta_fields.', 'royal-publisher' ),
+				'notes'  => __( 'Updating live published items requires "Allow editing already-published items". Meta-only updates skip wp_update_post(). Writing _elementor_* meta clears caches and regenerates Elementor CSS (elementor_css).', 'royal-publisher' ),
+			),
+			array(
+				'method' => 'GET',
+				'route'  => '/menus',
+				'status' => $is_public ? $opt_in_badge : self::api_docs_badge( $allow_menu_management ),
+				'params' => __( 'No parameters.', 'royal-publisher' ),
+				'notes'  => __( 'Lists navigation menus with id, name, slug, locations[], and item_count.', 'royal-publisher' ),
+			),
+			array(
+				'method' => 'GET',
+				'route'  => '/menus/{menu_id}/items',
+				'status' => $is_public ? $opt_in_badge : self::api_docs_badge( $allow_menu_management ),
+				'params' => __( 'Path: menu_id (integer).', 'royal-publisher' ),
+				'notes'  => __( 'Lists menu items ordered by menu_order, including design, dropdown_width, dropdown_height, dropdown_padding, html_block_id, and mega_menu (with theme _menu_item_* meta).', 'royal-publisher' ),
+			),
+			array(
+				'method' => 'POST',
+				'route'  => '/menus/{menu_id}/items',
+				'status' => $is_public ? $opt_in_badge : self::api_docs_badge( $allow_menu_management ),
+				'params' => __( 'Required: url OR (object_type + object_id). Optional: title (required for custom url), parent_id, menu_order, css_classes[] (≤50), target (""|_blank|_self), attr_title (≤200), description (≤1,000), design/dropdown_design (default|full-width|full-height|set-sizes|sized|aside), dropdown_width, dropdown_height, dropdown_padding, html_block_id, mega_menu {enabled, columns 0–12, layout}, client_request_id.', 'royal-publisher' ),
+				'notes'  => __( 'Writes theme _menu_item_design/width/height/padding/block meta (auto-setting design=full-width when mega_menu.enabled=true). Returns HTTP 201 on create or HTTP 200 on idempotent retry.', 'royal-publisher' ),
+			),
+			array(
+				'method' => 'POST',
+				'route'  => '/menus/{menu_id}/items/{item_id}',
+				'status' => $is_public ? $opt_in_badge : self::api_docs_badge( $allow_menu_management ),
+				'params' => __( 'Optional: title, url, object_type, object_id, parent_id, menu_order, css_classes[], target, attr_title, description, design/dropdown_design, dropdown_width, dropdown_height, dropdown_padding, html_block_id, mega_menu.', 'royal-publisher' ),
+				'notes'  => __( 'Updates an existing nav_menu_item and returns the full formatted item. Unknown-only payloads return HTTP 422 listing accepted_fields.', 'royal-publisher' ),
+			),
+			array(
+				'method' => 'DELETE',
+				'route'  => '/menus/{menu_id}/items/{item_id}',
+				'status' => $is_public ? $opt_in_badge : self::api_docs_badge( $allow_menu_management ),
+				'params' => __( 'Path: menu_id, item_id. Alias: POST /menus/{menu_id}/items/{item_id}/delete.', 'royal-publisher' ),
+				'notes'  => __( 'Deletes only the nav_menu_item record. Never deletes the linked page, post, product, or taxonomy term.', 'royal-publisher' ),
+			),
+			array(
+				'method' => 'GET',
+				'route'  => '/taxonomies/{taxonomy}/terms',
+				'status' => $is_public ? $opt_in_badge : self::api_docs_badge( $allow_taxonomy_management ),
+				'params' => __( 'Optional: per_page (1–500, default 200), page (default 1), hide_empty (bool), search, parent.', 'royal-publisher' ),
+				'notes'  => __( 'Taxonomy must be enabled in the Managed taxonomy whitelist.', 'royal-publisher' ),
+			),
+			array(
+				'method' => 'POST',
+				'route'  => '/taxonomies/{taxonomy}/terms',
+				'status' => $is_public ? $opt_in_badge : self::api_docs_badge( $allow_taxonomy_management ),
+				'params' => __( 'Required: name (1–200). Optional: slug, parent_id (or parent), description (≤1,000), client_request_id.', 'royal-publisher' ),
+				'notes'  => __( 'Idempotent by client_request_id and slug. Returns term object including public link.', 'royal-publisher' ),
+			),
+			array(
+				'method' => 'GET',
+				'route'  => '/elementor/widgets',
+				'status' => $is_public
+					? $opt_in_badge
+					: self::api_docs_badge(
+						$allow_elementor_discovery && $elementor_active,
+						__( 'Enabled', 'royal-publisher' ),
+						$allow_elementor_discovery ? __( 'Elementor inactive', 'royal-publisher' ) : __( 'Disabled', 'royal-publisher' )
+					),
+				'params' => __( 'Optional: search (or q, matches name/title/categories), category, widget_type (or widget, comma-separated), page (default 1), limit/per_page (default 200, max 500 lightweight; max 25 with controls), controls/include_controls (bool).', 'royal-publisher' ),
+				'notes'  => __( 'Read-only discovery. Returns lightweight metadata by default with pagination (total, total_pages, has_more). Controls load only when controls=1 or widget/widget_type is given; large font/icons/icon option lists are skipped.', 'royal-publisher' ),
+			),
+		);
+
+		$status_codes = array(
+			array( '200', 'rpub-badge--success', __( 'OK — Request succeeded (including idempotent retries returning existing resources).', 'royal-publisher' ) ),
+			array( '201', 'rpub-badge--success', __( 'Created — New post, media item, term, or menu item was created.', 'royal-publisher' ) ),
+			array( '401', 'rpub-badge--danger', __( 'Unauthorized — Missing or invalid API key.', 'royal-publisher' ) ),
+			array( '403', 'rpub-badge--danger', __( 'Forbidden — HTTP used instead of HTTPS, API disabled, capability missing, or opt-in feature disabled.', 'royal-publisher' ) ),
+			array( '404', 'rpub-badge--warn', __( 'Not Found — Post, menu, menu item, or taxonomy not found (or Elementor inactive).', 'royal-publisher' ) ),
+			array( '409', 'rpub-badge--warn', __( 'Conflict — Duplicate post slug, exact duplicate media filename, or disallowed status update.', 'royal-publisher' ) ),
+			array( '422', 'rpub-badge--warn', __( 'Unprocessable — Validation error (bad slug/date/image, missing category, disallowed meta key or template).', 'royal-publisher' ) ),
+			array( '429', 'rpub-badge--danger', __( 'Too Many Requests — Hourly request quota exhausted or IP locked after 20 failed auth attempts.', 'royal-publisher' ) ),
+			array( '500', 'rpub-badge--danger', __( 'Server Error — File move, attachment creation, or WordPress write failure.', 'royal-publisher' ) ),
+		);
+
+		$examples = array(
+			array(
+				'id'    => 'rpub-ex-ping',
+				'title' => __( '1. Verify connection & quota', 'royal-publisher' ),
+				'code'  => "curl -sS \\\n  -H \"X-RPUB-API-Key: YOUR_API_KEY\" \\\n  \"" . $base_clean . "/ping\"",
+			),
+			array(
+				'id'    => 'rpub-ex-media',
+				'title' => __( '2. Upload featured image', 'royal-publisher' ),
+				'code'  => "curl -sS -X POST \\\n  -H \"X-RPUB-API-Key: YOUR_API_KEY\" \\\n  -F \"file=@my-post-slug.webp\" \\\n  -F \"alt_text=Featured image description\" \\\n  -F \"purpose=featured\" \\\n  \"" . $base_clean . "/media\"",
+			),
+			array(
+				'id'    => 'rpub-ex-create',
+				'title' => __( '3. Create item', 'royal-publisher' ),
+				'code'  => "curl -sS -X POST \\\n  -H \"X-RPUB-API-Key: YOUR_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"title\": \"Example Post Title\",\n    \"slug\": \"example-post-slug\",\n    \"content\": \"<p>Post body content.</p>\",\n    \"status\": \"" . $default_status . "\",\n    \"post_type\": \"" . $default_post_type . "\",\n    \"category_slugs\": [\"news\"],\n    \"client_request_id\": \"req_example_0001\"\n  }' \\\n  \"" . $base_clean . "/posts\"",
+			),
+			array(
+				'id'    => 'rpub-ex-update',
+				'title' => __( '4. Update item & whitelisted meta', 'royal-publisher' ),
+				'code'  => "curl -sS -X POST \\\n  -H \"X-RPUB-API-Key: YOUR_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"excerpt\": \"Updated excerpt text.\",\n    \"meta_fields\": { \"your_whitelisted_key\": \"value\" }\n  }' \\\n  \"" . $base_clean . "/posts/123\"",
+			),
+		);
+
+		return array(
+			'rules'        => $rules,
+			'endpoints'    => $endpoints,
+			'status_codes' => $status_codes,
+			'examples'     => $examples,
+		);
+	}
+
+	private static function render_api_docs_sections( $data ) {
+		?>
+			<!-- Core Rules Grid -->
+			<section class="rpub-card">
+				<div class="rpub-card-head">
+					<div class="rpub-card-title-wrap">
+						<div class="rpub-card-icon" aria-hidden="true">
+							<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+							</svg>
+						</div>
+						<div>
+							<h2><?php esc_html_e( 'Core Rules & Constraints', 'royal-publisher' ); ?></h2>
+							<p class="rpub-card-sub"><?php esc_html_e( 'Enforced server-side on every REST request.', 'royal-publisher' ); ?></p>
+						</div>
+					</div>
+				</div>
+				<div class="rpub-card-body">
+					<div class="rpub-docs-rules-grid">
+						<?php foreach ( $data['rules'] as $rule ) : ?>
+							<article class="rpub-docs-rule">
+								<div class="rpub-docs-rule-head">
+									<h3><?php echo esc_html( $rule['title'] ); ?></h3>
+									<div class="rpub-docs-rule-tags">
+										<?php foreach ( $rule['tags'] as $tag ) : ?>
+											<code><?php echo esc_html( $tag ); ?></code>
+										<?php endforeach; ?>
+									</div>
+								</div>
+								<p><?php echo esc_html( $rule['desc'] ); ?></p>
+							</article>
+						<?php endforeach; ?>
+					</div>
+				</div>
+			</section>
+
+			<!-- Endpoints Table -->
+			<section class="rpub-card">
+				<div class="rpub-card-head">
+					<div class="rpub-card-title-wrap">
+						<div class="rpub-card-icon" aria-hidden="true">
+							<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>
+							</svg>
+						</div>
+						<div>
+							<h2><?php esc_html_e( 'Endpoints Reference', 'royal-publisher' ); ?></h2>
+							<p class="rpub-card-sub"><?php esc_html_e( 'All routes are relative to the REST API Base URL above.', 'royal-publisher' ); ?></p>
+						</div>
+					</div>
+				</div>
+				<div class="rpub-table-wrap">
+					<table class="rpub-table rpub-docs-table">
+						<thead>
+							<tr>
+								<th><?php esc_html_e( 'Endpoint', 'royal-publisher' ); ?></th>
+								<th><?php esc_html_e( 'Status', 'royal-publisher' ); ?></th>
+								<th><?php esc_html_e( 'Parameters & Behavior', 'royal-publisher' ); ?></th>
+							</tr>
+						</thead>
+						<tbody>
+							<?php foreach ( $data['endpoints'] as $ep ) : ?>
+								<?php
+								$method_class = 'rpub-method--get';
+								if ( 'POST' === $ep['method'] ) {
+									$method_class = 'rpub-method--post';
+								} elseif ( 'DELETE' === $ep['method'] ) {
+									$method_class = 'rpub-method--delete';
+								}
+								?>
+								<tr>
+									<td class="rpub-docs-ep-cell">
+										<span class="rpub-method <?php echo esc_attr( $method_class ); ?>"><?php echo esc_html( $ep['method'] ); ?></span>
+										<code class="rpub-docs-route"><?php echo esc_html( $ep['route'] ); ?></code>
+									</td>
+									<td class="rpub-docs-status-cell">
+										<?php echo $ep['status']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped inside api_docs_badge(). ?>
+									</td>
+									<td>
+										<div class="rpub-docs-ep-params"><?php echo esc_html( $ep['params'] ); ?></div>
+										<div class="rpub-docs-ep-notes"><?php echo esc_html( $ep['notes'] ); ?></div>
+									</td>
+								</tr>
+							<?php endforeach; ?>
+						</tbody>
+					</table>
+				</div>
+			</section>
+
+			<!-- Quick Examples -->
+			<section class="rpub-card">
+				<div class="rpub-card-head">
+					<div class="rpub-card-title-wrap">
+						<div class="rpub-card-icon" aria-hidden="true">
+							<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
+							</svg>
+						</div>
+						<div>
+							<h2><?php esc_html_e( 'Quick Examples (cURL)', 'royal-publisher' ); ?></h2>
+							<p class="rpub-card-sub"><?php esc_html_e( 'Replace YOUR_API_KEY with your generated key.', 'royal-publisher' ); ?></p>
+						</div>
+					</div>
+				</div>
+				<div class="rpub-card-body">
+					<div class="rpub-docs-examples-grid">
+						<?php foreach ( $data['examples'] as $ex ) : ?>
+							<div class="rpub-docs-code-card">
+								<div class="rpub-docs-code-head">
+									<span><?php echo esc_html( $ex['title'] ); ?></span>
+									<button type="button" class="rpub-btn rpub-btn-secondary rpub-btn-sm" data-copy-target="<?php echo esc_attr( $ex['id'] ); ?>"><?php esc_html_e( 'Copy', 'royal-publisher' ); ?></button>
+								</div>
+								<pre id="<?php echo esc_attr( $ex['id'] ); ?>" class="rpub-docs-pre"><?php echo esc_html( $ex['code'] ); ?></pre>
+							</div>
+						<?php endforeach; ?>
+					</div>
+				</div>
+			</section>
+
+			<!-- Response Format & Status Codes -->
+			<div class="rpub-dash-grid">
+				<section class="rpub-card">
+					<div class="rpub-card-head">
+						<div class="rpub-card-title-wrap">
+							<div class="rpub-card-icon" aria-hidden="true">
+								<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+									<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>
+								</svg>
+							</div>
+							<div>
+								<h2><?php esc_html_e( 'Response Envelopes', 'royal-publisher' ); ?></h2>
+								<p class="rpub-card-sub"><?php esc_html_e( 'Standard success and WordPress REST error JSON shapes.', 'royal-publisher' ); ?></p>
+							</div>
+						</div>
+					</div>
+					<div class="rpub-card-body rpub-docs-envelopes">
+						<div>
+							<div class="rpub-sub-label"><?php esc_html_e( 'Success', 'royal-publisher' ); ?></div>
+							<pre class="rpub-docs-pre"><?php echo esc_html( "{\n  \"success\": true,\n  \"data\": { ... }\n}" ); ?></pre>
+						</div>
+						<div>
+							<div class="rpub-sub-label"><?php esc_html_e( 'Error (WP_Error)', 'royal-publisher' ); ?></div>
+							<pre class="rpub-docs-pre"><?php echo esc_html( "{\n  \"code\": \"rpub_invalid_slug\",\n  \"message\": \"Slug must be lowercase letters, numbers and single dashes only.\",\n  \"data\": { \"status\": 422 }\n}" ); ?></pre>
+						</div>
+						<p class="rpub-field-desc">
+							<?php esc_html_e( 'Developer filter hooks for custom meta: rpub_allowed_read_meta_keys, rpub_allowed_write_meta_keys, rpub_blocked_meta_keys, rpub_sanitize_meta_value, rpub_format_meta_value. Mega-menu hooks: rpub_read_menu_item_mega_menu, rpub_save_menu_item_mega_menu.', 'royal-publisher' ); ?>
+						</p>
+					</div>
+				</section>
+
+				<section class="rpub-card">
+					<div class="rpub-card-head">
+						<div class="rpub-card-title-wrap">
+							<div class="rpub-card-icon" aria-hidden="true">
+								<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+									<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+								</svg>
+							</div>
+							<div>
+								<h2><?php esc_html_e( 'HTTP Status Codes', 'royal-publisher' ); ?></h2>
+								<p class="rpub-card-sub"><?php esc_html_e( 'Key status codes returned by Royal Publisher.', 'royal-publisher' ); ?></p>
+							</div>
+						</div>
+					</div>
+					<div class="rpub-table-wrap">
+						<table class="rpub-table">
+							<tbody>
+								<?php foreach ( $data['status_codes'] as $sc ) : ?>
+									<tr>
+										<td style="width:76px;"><span class="rpub-badge <?php echo esc_attr( $sc[1] ); ?>"><?php echo esc_html( $sc[0] ); ?></span></td>
+										<td><?php echo esc_html( $sc[2] ); ?></td>
+									</tr>
+								<?php endforeach; ?>
+							</tbody>
+						</table>
+					</div>
+				</section>
+			</div>
+		<?php
+	}
+
+	public static function maybe_render_public_api_docs() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- public read-only documentation query flag.
+		if ( ! isset( $_GET['rpub_api_docs'] ) || '1' !== (string) wp_unslash( $_GET['rpub_api_docs'] ) ) {
+			return;
+		}
+		$settings = self::settings();
+		if ( empty( $settings['allow_public_docs'] ) ) {
+			global $wp_query;
+			if ( isset( $wp_query ) && is_object( $wp_query ) && method_exists( $wp_query, 'set_404' ) ) {
+				$wp_query->set_404();
+			}
+			status_header( 404 );
+			nocache_headers();
+			return;
+		}
+
+		$api_base  = rest_url( RPUB_NAMESPACE );
+		$site_name = get_bloginfo( 'name' );
+		$data      = self::api_docs_data(
+			array(
+				'is_public' => true,
+				'api_base'  => $api_base,
+			)
+		);
+
+		status_header( 200 );
+		nocache_headers();
+		header( 'Content-Type: text/html; charset=UTF-8' );
+		header( 'X-Robots-Tag: noindex, nofollow' );
+		header( 'X-Content-Type-Options: nosniff' );
+
+		$copied_label = __( 'Copied!', 'royal-publisher' );
+		$copy_label   = __( 'Copy', 'royal-publisher' );
+		$doc_title    = sprintf(
+			/* translators: %s: site name. */
+			__( 'API Rules & Reference — %s', 'royal-publisher' ),
+			$site_name
+		);
+		?><!doctype html>
+<html <?php language_attributes(); ?>>
+<head>
+<meta charset="<?php echo esc_attr( get_bloginfo( 'charset' ) ); ?>" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex,nofollow" />
+<title><?php echo esc_html( $doc_title ); ?></title>
+<style>
+:root{--rpub-primary:#4f46e5;--rpub-primary-hover:#4338ca;--rpub-bg:#f8fafc;--rpub-card:#fff;--rpub-border:#e2e8f0;--rpub-text:#0f172a;--rpub-muted:#64748b;--rpub-success:#059669;--rpub-success-bg:#ecfdf5;--rpub-danger:#dc2626;--rpub-danger-bg:#fef2f2;--rpub-warning:#d97706;--rpub-warning-bg:#fffbeb;--rpub-radius:14px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--rpub-bg);color:var(--rpub-text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.5;-webkit-font-smoothing:antialiased}
+.rpub-pub-wrap{max-width:1160px;margin:0 auto;padding:28px 20px 52px}
+.rpub-hero{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:20px;background:linear-gradient(135deg,#1e1b4b 0%,#3730a3 55%,#2c4bff 100%);color:#fff;padding:26px 28px;border-radius:16px;box-shadow:0 12px 30px rgba(44,75,255,.18);margin-bottom:22px}
+.rpub-hero-left{display:flex;align-items:center;gap:16px;max-width:740px}
+.rpub-hero-logo{width:52px;height:52px;border-radius:14px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.24);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.rpub-hero-title-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:6px}
+.rpub-hero-title-row h1{margin:0;font-size:22px;font-weight:700;line-height:1.2}
+.rpub-ver-pill{font-size:11px;font-weight:700;background:rgba(255,255,255,.16);padding:3px 10px;border-radius:999px;color:#e0e7ff}
+.rpub-hero-sub{margin:0;font-size:13.5px;color:rgba(255,255,255,.88)}
+.rpub-docs-stack{display:flex;flex-direction:column;gap:20px}
+.rpub-card{background:var(--rpub-card);border:1px solid var(--rpub-border);border-radius:var(--rpub-radius);box-shadow:0 2px 10px rgba(15,23,42,.04);overflow:hidden}
+.rpub-card-head{padding:18px 22px;border-bottom:1px solid var(--rpub-border);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;background:#fcfdff}
+.rpub-card-title-wrap{display:flex;align-items:center;gap:10px}
+.rpub-card-icon{width:34px;height:34px;border-radius:9px;background:#eef2ff;color:var(--rpub-primary);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.rpub-card-head h2{margin:0;font-size:15.5px;font-weight:700}
+.rpub-card-sub{font-size:12.5px;color:var(--rpub-muted);margin:2px 0 0}
+.rpub-card-body{padding:22px}
+.rpub-field-label{display:block;font-size:13px;font-weight:600;margin-bottom:7px}
+.rpub-sub-label{display:block;font-size:12px;font-weight:600;color:#334155;margin-bottom:5px}
+.rpub-field-desc{margin:0;font-size:12.5px;color:var(--rpub-muted);line-height:1.5}
+.rpub-docs-base-grid,.rpub-docs-rules-grid,.rpub-docs-examples-grid,.rpub-dash-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.rpub-copy-row{display:flex;align-items:center;gap:8px}
+.rpub-copy-input{flex:1;min-width:0;height:38px;padding:0 11px;border-radius:8px;border:1px solid var(--rpub-border);background:var(--rpub-bg);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;color:var(--rpub-text)}
+.rpub-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 14px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:var(--rpub-text);font-size:12.5px;font-weight:600;cursor:pointer;text-decoration:none}
+.rpub-btn:hover{background:var(--rpub-bg);border-color:#94a3b8}
+.rpub-btn-sm{height:30px;padding:0 11px;font-size:12px}
+.rpub-docs-header-box{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-height:38px;padding:6px 11px;border-radius:8px;border:1px solid var(--rpub-border);background:var(--rpub-bg);font-size:12px;color:var(--rpub-muted)}
+.rpub-docs-header-box code{background:#fff;border:1px solid var(--rpub-border);padding:2px 7px;border-radius:5px;font-size:11.5px;font-weight:600;color:var(--rpub-text)}
+.rpub-pub-note{margin-top:16px;padding:11px 14px;border-radius:9px;background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3;font-size:12.5px;line-height:1.5}
+.rpub-pub-note code{background:#fff;padding:1px 5px;border-radius:4px;font-size:11.5px;color:#1e1b4b}
+.rpub-docs-rule{padding:14px 16px;border-radius:11px;border:1px solid var(--rpub-border);background:var(--rpub-bg)}
+.rpub-docs-rule-head{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px}
+.rpub-docs-rule h3{margin:0;font-size:13.5px;font-weight:700;line-height:1.35}
+.rpub-docs-rule-tags{display:inline-flex;flex-wrap:wrap;gap:5px}
+.rpub-docs-rule-tags code{background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3;padding:1px 6px;border-radius:5px;font-size:10.5px;font-weight:600}
+.rpub-docs-rule p{margin:0;font-size:12.5px;line-height:1.5;color:#475569}
+.rpub-table-wrap{overflow-x:auto}
+.rpub-table{width:100%;border-collapse:collapse;font-size:13px}
+.rpub-table th{text-align:left;padding:12px 16px;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--rpub-muted);background:var(--rpub-bg);border-bottom:1px solid var(--rpub-border)}
+.rpub-table td{padding:12px 16px;border-bottom:1px solid #f1f5f9;vertical-align:middle}
+.rpub-table tbody tr:last-child td{border-bottom:none}
+.rpub-docs-ep-cell,.rpub-docs-status-cell{white-space:nowrap;vertical-align:top}
+.rpub-method{display:inline-flex;align-items:center;justify-content:center;min-width:44px;padding:2px 6px;border-radius:5px;font-size:10px;font-weight:700;letter-spacing:.03em;margin-right:7px}
+.rpub-method--get{background:#dbeafe;color:#1e40af}
+.rpub-method--post{background:#dcfce7;color:#166534}
+.rpub-method--delete{background:#fee2e2;color:#991b1b}
+.rpub-docs-route{font-size:12px;font-weight:700;background:#f1f5f9;padding:2px 6px;border-radius:5px}
+.rpub-docs-ep-params{font-size:12.5px;font-weight:600;margin-bottom:3px}
+.rpub-docs-ep-notes{font-size:12px;color:var(--rpub-muted)}
+.rpub-badge{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:700}
+.rpub-badge--success{background:#d1fae5;color:#065f46}
+.rpub-badge--warn{background:#fef3c7;color:#92400e}
+.rpub-badge--danger{background:#fee2e2;color:#991b1b}
+.rpub-badge--muted{background:#e2e8f0;color:#475569}
+.rpub-docs-code-card{border:1px solid var(--rpub-border);border-radius:11px;overflow:hidden;background:#0f172a}
+.rpub-docs-code-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;background:#1e293b;border-bottom:1px solid rgba(255,255,255,.08);color:#e2e8f0;font-size:12px;font-weight:600}
+.rpub-docs-code-head .rpub-btn-sm{height:28px;padding:0 10px;font-size:11.5px}
+.rpub-docs-pre{margin:0;padding:13px 14px;background:#0f172a;color:#e2e8f0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.5;overflow-x:auto;border-radius:8px;white-space:pre}
+.rpub-docs-code-card .rpub-docs-pre{border-radius:0}
+.rpub-docs-envelopes{display:flex;flex-direction:column;gap:14px}
+.rpub-pub-footer{margin-top:26px;text-align:center;font-size:12px;color:var(--rpub-muted)}
+@media (max-width:860px){.rpub-docs-base-grid,.rpub-docs-rules-grid,.rpub-docs-examples-grid,.rpub-dash-grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="rpub-pub-wrap">
+	<header class="rpub-hero">
+		<div class="rpub-hero-left">
+			<div class="rpub-hero-logo" aria-hidden="true">
+				<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+					<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+				</svg>
+			</div>
+			<div>
+				<div class="rpub-hero-title-row">
+					<h1><?php esc_html_e( 'Royal Publisher API Reference', 'royal-publisher' ); ?></h1>
+					<span class="rpub-ver-pill">v<?php echo esc_html( RPUB_VERSION ); ?></span>
+				</div>
+				<p class="rpub-hero-sub"><?php echo esc_html( sprintf( __( 'Public REST API rules, endpoints, and request examples for %s.', 'royal-publisher' ), $site_name ) ); ?></p>
+			</div>
+		</div>
+	</header>
+
+	<main class="rpub-docs-stack">
+		<section class="rpub-card">
+			<div class="rpub-card-head">
+				<div class="rpub-card-title-wrap">
+					<div class="rpub-card-icon" aria-hidden="true">
+						<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+							<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+						</svg>
+					</div>
+					<div>
+						<h2><?php esc_html_e( 'Connection & Authentication', 'royal-publisher' ); ?></h2>
+						<p class="rpub-card-sub"><?php esc_html_e( 'HTTPS is required. Authenticate every request using an API key header.', 'royal-publisher' ); ?></p>
+					</div>
+				</div>
+			</div>
+			<div class="rpub-card-body">
+				<div class="rpub-docs-base-grid">
+					<div>
+						<label class="rpub-field-label" for="rpub-docs-api-base"><?php esc_html_e( 'REST API Base URL', 'royal-publisher' ); ?></label>
+						<div class="rpub-copy-row">
+							<input id="rpub-docs-api-base" type="text" readonly class="rpub-copy-input" value="<?php echo esc_attr( $api_base ); ?>" onclick="this.select();" />
+							<button type="button" class="rpub-btn rpub-btn-sm" data-copy-target="rpub-docs-api-base"><?php echo esc_html( $copy_label ); ?></button>
+						</div>
+					</div>
+					<div>
+						<label class="rpub-field-label"><?php esc_html_e( 'Authentication Header', 'royal-publisher' ); ?></label>
+						<div class="rpub-docs-header-box">
+							<code>X-RPUB-API-Key: &lt;your-key&gt;</code>
+							<span><?php esc_html_e( 'or', 'royal-publisher' ); ?></span>
+							<code>Authorization: Bearer &lt;your-key&gt;</code>
+						</div>
+					</div>
+				</div>
+				<div class="rpub-pub-note">
+					<?php echo wp_kses( __( 'This public reference does not expose API keys, author details, logs, or site-specific scope settings. Specific post types, statuses, taxonomies, limits, and meta keys are controlled by the site administrator &mdash; call <code>GET /ping</code> with your API key to inspect active permissions.', 'royal-publisher' ), array( 'code' => array() ) ); ?>
+				</div>
+			</div>
+		</section>
+
+		<?php self::render_api_docs_sections( $data ); ?>
+	</main>
+
+	<footer class="rpub-pub-footer">
+		<?php
+		printf(
+			/* translators: %s: plugin version. */
+			esc_html__( 'Powered by Royal Publisher v%s · Royal Technologies', 'royal-publisher' ),
+			esc_html( RPUB_VERSION )
+		);
+		?>
+	</footer>
+</div>
+<script>
+(function () {
+	var copiedText = <?php echo wp_json_encode( $copied_label ); ?>;
+	function copyText(text) {
+		if (navigator.clipboard && window.isSecureContext) {
+			return navigator.clipboard.writeText(text);
+		}
+		return new Promise(function (resolve, reject) {
+			try {
+				var el = document.createElement('textarea');
+				el.value = text;
+				el.setAttribute('readonly', '');
+				el.style.position = 'fixed';
+				el.style.opacity = '0';
+				document.body.appendChild(el);
+				el.select();
+				var ok = document.execCommand('copy');
+				document.body.removeChild(el);
+				ok ? resolve() : reject();
+			} catch (err) {
+				reject(err);
+			}
+		});
+	}
+	document.querySelectorAll('[data-copy-target]').forEach(function (btn) {
+		var original = btn.textContent;
+		btn.addEventListener('click', function () {
+			var el = document.getElementById(btn.getAttribute('data-copy-target') || '');
+			if (!el) return;
+			var val = (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') ? el.value : el.textContent;
+			copyText(val || '').then(function () {
+				btn.textContent = copiedText;
+				setTimeout(function () { btn.textContent = original; }, 1600);
+			}).catch(function () {
+				if (typeof el.select === 'function') el.select();
+			});
+		});
+	});
+})();
+</script>
+</body>
+</html>
+		<?php
+		exit;
+	}
+
+	private static function render_api_docs_tab( $settings, $rate_limit, $allowed_post_types, $default_post_type, $allowed_statuses, $default_status, $allow_create, $allow_edit, $allow_edit_published, $is_active, $api_base, $settings_tab_url ) {
+		$auto_create_terms         = ! empty( $settings['auto_create_terms'] );
+		$allow_raw_html            = self::raw_html_active( $settings );
+		$raw_html_setting          = ! empty( $settings['allow_raw_html'] );
+		$relax_featured            = ! empty( $settings['relax_featured_filename'] );
+		$allow_page_template       = ! empty( $settings['allow_page_template'] );
+		$allow_menu_management     = ! empty( $settings['allow_menu_management'] );
+		$allow_taxonomy_management = ! empty( $settings['allow_taxonomy_management'] );
+		$managed_tax_slugs         = self::active_allowed_managed_taxonomies( $settings );
+		$allow_elementor_discovery = ! empty( $settings['allow_elementor_discovery'] );
+		$elementor_active          = self::is_elementor_active();
+		$allow_public_docs         = ! empty( $settings['allow_public_docs'] );
+		$public_docs_url           = self::public_docs_url();
+		$meta_max_length           = self::sanitize_meta_max_length( $settings['meta_max_length'] );
+		$max_image_mb              = (int) $settings['max_image_mb'];
+		$hourly_limit              = (int) $rate_limit['limit'];
+		$active_tax_slugs          = self::active_allowed_taxonomies( $settings, ! empty( $allowed_post_types ) ? $allowed_post_types : array( $default_post_type ) );
+		$read_meta_keys            = self::active_readable_meta_keys( $settings );
+		$write_meta_keys           = self::active_writable_meta_keys( $settings );
+
+		$data = self::api_docs_data(
+			array(
+				'is_public'                 => false,
+				'api_base'                  => $api_base,
+				'default_post_type'         => $default_post_type,
+				'default_status'            => $default_status,
+				'hourly_limit'              => $hourly_limit,
+				'max_image_mb'              => $max_image_mb,
+				'meta_max_length'           => $meta_max_length,
+				'auto_create_terms'         => $auto_create_terms,
+				'allow_raw_html'            => $allow_raw_html,
+				'relax_featured'            => $relax_featured,
+				'allow_create'              => $allow_create,
+				'allow_edit'                => $allow_edit,
+				'allow_edit_published'      => $allow_edit_published,
+				'allow_menu_management'     => $allow_menu_management,
+				'allow_taxonomy_management' => $allow_taxonomy_management,
+				'allow_elementor_discovery' => $allow_elementor_discovery,
+				'elementor_active'          => $elementor_active,
+			)
+		);
+		?>
+		<div class="rpub-docs-stack">
+			<!-- Connection & Live Site Scope -->
+			<section class="rpub-card">
+				<div class="rpub-card-head rpub-card-head--wrap">
+					<div class="rpub-card-title-wrap">
+						<div class="rpub-card-icon" aria-hidden="true">
+							<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+							</svg>
+						</div>
+						<div>
+							<h2><?php esc_html_e( 'API Rules & Reference', 'royal-publisher' ); ?></h2>
+							<p class="rpub-card-sub"><?php esc_html_e( 'Live endpoint availability, security rules, and request constraints for this site.', 'royal-publisher' ); ?></p>
+						</div>
+					</div>
+					<a href="<?php echo esc_url( $settings_tab_url ); ?>" class="rpub-btn rpub-btn-secondary rpub-btn-sm" data-switch-tab="settings">
+						<?php esc_html_e( 'Open Settings', 'royal-publisher' ); ?> &rarr;
+					</a>
+				</div>
+				<div class="rpub-card-body">
+					<div class="rpub-docs-base-grid">
+						<div>
+							<label class="rpub-field-label" for="rpub-docs-api-base"><?php esc_html_e( 'REST API Base URL', 'royal-publisher' ); ?></label>
+							<div class="rpub-copy-row">
+								<input id="rpub-docs-api-base" type="text" readonly class="rpub-copy-input" value="<?php echo esc_attr( $api_base ); ?>" onclick="this.select();" />
+								<button type="button" class="rpub-btn rpub-btn-secondary rpub-btn-sm" data-copy-target="rpub-docs-api-base"><?php esc_html_e( 'Copy', 'royal-publisher' ); ?></button>
+							</div>
+						</div>
+						<div>
+							<label class="rpub-field-label"><?php esc_html_e( 'Authentication Header', 'royal-publisher' ); ?></label>
+							<div class="rpub-docs-header-box">
+								<code>X-RPUB-API-Key: &lt;your-key&gt;</code>
+								<span><?php esc_html_e( 'or', 'royal-publisher' ); ?></span>
+								<code>Authorization: Bearer &lt;your-key&gt;</code>
+							</div>
+						</div>
+					</div>
+
+					<div id="rpub-public-docs-bar" class="rpub-public-docs-bar <?php echo $allow_public_docs ? 'rpub-public-docs-bar--on' : ''; ?>">
+						<div class="rpub-public-docs-bar-top">
+							<div class="rpub-public-docs-bar-info">
+								<span id="rpub-public-docs-badge" class="rpub-badge <?php echo $allow_public_docs ? 'rpub-badge--success' : 'rpub-badge--muted'; ?>">
+									<?php echo $allow_public_docs ? esc_html__( 'Public Link Active', 'royal-publisher' ) : esc_html__( 'Public Link Off', 'royal-publisher' ); ?>
+								</span>
+								<span><?php esc_html_e( 'Shareable read-only API rules page (no keys, authors, logs, or private scope exposed).', 'royal-publisher' ); ?></span>
+							</div>
+							<a id="rpub-public-docs-enable-link" href="<?php echo esc_url( $settings_tab_url ); ?>" class="rpub-link-btn" data-switch-tab="settings" <?php echo $allow_public_docs ? 'hidden' : ''; ?>>
+								<?php esc_html_e( 'Enable in Settings', 'royal-publisher' ); ?> &rarr;
+							</a>
+						</div>
+						<div id="rpub-public-docs-controls" class="rpub-copy-row" <?php echo $allow_public_docs ? '' : 'hidden'; ?>>
+							<input id="rpub-public-docs-url-input" type="text" readonly class="rpub-copy-input" value="<?php echo esc_attr( $public_docs_url ); ?>" onclick="this.select();" />
+							<button type="button" class="rpub-btn rpub-btn-secondary rpub-btn-sm" data-copy-target="rpub-public-docs-url-input"><?php esc_html_e( 'Copy Link', 'royal-publisher' ); ?></button>
+							<a id="rpub-public-docs-open-link" href="<?php echo esc_url( $public_docs_url ); ?>" target="_blank" rel="noopener noreferrer" class="rpub-btn rpub-btn-primary rpub-btn-sm"><?php esc_html_e( 'Open Page', 'royal-publisher' ); ?> &#8599;</a>
+						</div>
+					</div>
+
+					<div class="rpub-chip-row rpub-docs-chips">
+						<span class="rpub-badge <?php echo $is_active ? 'rpub-badge--success' : 'rpub-badge--danger'; ?>">
+							<?php echo $is_active ? esc_html__( 'API Active', 'royal-publisher' ) : esc_html__( 'API Inactive', 'royal-publisher' ); ?>
+						</span>
+						<span class="rpub-chip">
+							<?php
+							printf(
+								/* translators: %d: hourly request limit. */
+								esc_html__( 'Limit: %d req/hr', 'royal-publisher' ),
+								$hourly_limit
+							);
+							?>
+						</span>
+						<span class="rpub-chip">
+							<?php
+							printf(
+								/* translators: %d: max image size in MB. */
+								esc_html__( 'Max Image: %d MB', 'royal-publisher' ),
+								$max_image_mb
+							);
+							?>
+						</span>
+						<span class="rpub-chip">
+							<?php
+							printf(
+								/* translators: %s: formatted max meta string length. */
+								esc_html__( 'Max Meta: %s chars', 'royal-publisher' ),
+								esc_html( number_format_i18n( $meta_max_length ) )
+							);
+							?>
+						</span>
+						<span class="rpub-chip">
+							<?php
+							printf(
+								/* translators: %s: active SEO plugin name. */
+								esc_html__( 'SEO: %s', 'royal-publisher' ),
+								esc_html( self::seo_label() )
+							);
+							?>
+						</span>
+						<span class="rpub-chip">
+							<?php
+							printf(
+								/* translators: %s: comma-separated post types. */
+								esc_html__( 'Post Types: %s', 'royal-publisher' ),
+								esc_html( ! empty( $allowed_post_types ) ? implode( ', ', $allowed_post_types ) : __( 'none', 'royal-publisher' ) )
+							);
+							?>
+						</span>
+						<span class="rpub-chip">
+							<?php
+							printf(
+								/* translators: %s: comma-separated statuses. */
+								esc_html__( 'Statuses: %s', 'royal-publisher' ),
+								esc_html( ! empty( $allowed_statuses ) ? implode( ', ', $allowed_statuses ) : __( 'none', 'royal-publisher' ) )
+							);
+							?>
+						</span>
+						<?php if ( $raw_html_setting ) : ?>
+							<span class="rpub-badge <?php echo $allow_raw_html ? 'rpub-badge--warn' : 'rpub-badge--muted'; ?>">
+								<?php echo $allow_raw_html ? esc_html__( 'Raw HTML: Active', 'royal-publisher' ) : esc_html__( 'Raw HTML: Needs unfiltered_html', 'royal-publisher' ); ?>
+							</span>
+						<?php endif; ?>
+						<?php if ( ! empty( $active_tax_slugs ) ) : ?>
+							<span class="rpub-chip">
+								<?php
+								printf(
+									/* translators: %s: comma-separated custom taxonomy slugs. */
+									esc_html__( 'Post Taxonomies: %s', 'royal-publisher' ),
+									esc_html( implode( ', ', $active_tax_slugs ) )
+								);
+								?>
+							</span>
+						<?php endif; ?>
+						<?php if ( $allow_taxonomy_management && ! empty( $managed_tax_slugs ) ) : ?>
+							<span class="rpub-chip">
+								<?php
+								printf(
+									/* translators: %s: comma-separated managed taxonomy slugs. */
+									esc_html__( 'Managed Taxonomies: %s', 'royal-publisher' ),
+									esc_html( implode( ', ', $managed_tax_slugs ) )
+								);
+								?>
+							</span>
+						<?php endif; ?>
+						<?php if ( ! empty( $read_meta_keys ) || ! empty( $write_meta_keys ) ) : ?>
+							<span class="rpub-chip">
+								<?php
+								printf(
+									/* translators: 1: readable meta count, 2: writable meta count. */
+									esc_html__( 'Meta Keys: %1$d read / %2$d write', 'royal-publisher' ),
+									count( $read_meta_keys ),
+									count( $write_meta_keys )
+								);
+								?>
+							</span>
+						<?php endif; ?>
+					</div>
+				</div>
+			</section>
+
+			<?php self::render_api_docs_sections( $data ); ?>
+		</div>
+		<?php
+	}
+
 	public static function render_settings_page() {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return;
@@ -1087,12 +2001,13 @@ trait Royal_Publisher_Admin_Page {
 			delete_transient( $rejected_meta_key_id );
 		}
 		$active_tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'dashboard'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display-only tab selection.
-		if ( ! in_array( $active_tab, array( 'dashboard', 'settings', 'activity', 'about' ), true ) ) {
+		if ( ! in_array( $active_tab, array( 'dashboard', 'settings', 'activity', 'api', 'about' ), true ) ) {
 			$active_tab = 'dashboard';
 		}
 		$dashboard_tab_url = admin_url( 'options-general.php?page=royal-publisher' );
 		$settings_tab_url  = admin_url( 'options-general.php?page=royal-publisher&tab=settings' );
 		$activity_tab_url  = admin_url( 'options-general.php?page=royal-publisher&tab=activity' );
+		$api_tab_url       = admin_url( 'options-general.php?page=royal-publisher&tab=api' );
 		$about_tab_url     = admin_url( 'options-general.php?page=royal-publisher&tab=about' );
 		$warn_notices      = array( 'badposttype', 'badstatus', 'nopermission', 'noauthor', 'nopublishcap', 'badschedule', 'nokey', 'norawcap' );
 		?>
@@ -1160,6 +2075,12 @@ trait Royal_Publisher_Admin_Page {
 						<span id="rpub-tab-activity-count" class="rpub-tab-badge"><?php echo esc_html( (string) count( $log ) ); ?></span>
 					<?php endif; ?>
 				</a>
+				<a href="<?php echo esc_url( $api_tab_url ); ?>" class="rpub-tab <?php echo 'api' === $active_tab ? 'rpub-tab--active' : ''; ?>" role="tab" data-tab="api" aria-controls="rpub-panel-api" aria-selected="<?php echo 'api' === $active_tab ? 'true' : 'false'; ?>" <?php echo 'api' === $active_tab ? 'aria-current="page"' : ''; ?>>
+					<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+					</svg>
+					<span><?php esc_html_e( 'API Docs', 'royal-publisher' ); ?></span>
+				</a>
 				<a href="<?php echo esc_url( $about_tab_url ); ?>" class="rpub-tab <?php echo 'about' === $active_tab ? 'rpub-tab--active' : ''; ?>" role="tab" data-tab="about" aria-controls="rpub-panel-about" aria-selected="<?php echo 'about' === $active_tab ? 'true' : 'false'; ?>" <?php echo 'about' === $active_tab ? 'aria-current="page"' : ''; ?>>
 					<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 						<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
@@ -1193,6 +2114,25 @@ trait Royal_Publisher_Admin_Page {
 
 			<div id="rpub-panel-activity" class="rpub-tab-panel" role="tabpanel" data-tab-panel="activity" <?php echo 'activity' === $active_tab ? '' : 'hidden'; ?>>
 				<?php self::render_activity_tab( $log, 'cleared' === $notice ? $notice : '', $warn_notices ); ?>
+			</div>
+
+			<div id="rpub-panel-api" class="rpub-tab-panel" role="tabpanel" data-tab-panel="api" <?php echo 'api' === $active_tab ? '' : 'hidden'; ?>>
+				<?php
+				self::render_api_docs_tab(
+					$settings,
+					$rate_limit,
+					$allowed_post_types,
+					$default_post_type,
+					$allowed_statuses,
+					$default_status,
+					$allow_create,
+					$allow_edit,
+					$allow_edit_published,
+					$is_active,
+					$api_base,
+					$settings_tab_url
+				);
+				?>
 			</div>
 
 			<div id="rpub-panel-about" class="rpub-tab-panel" role="tabpanel" data-tab-panel="about" <?php echo 'about' === $active_tab ? '' : 'hidden'; ?>>
@@ -1745,6 +2685,13 @@ trait Royal_Publisher_Admin_Page {
 												<?php endif; ?>
 											</div>
 										</div>
+										<label class="rpub-taxonomy-item" for="rpub-allow-public-docs">
+											<input id="rpub-allow-public-docs" type="checkbox" name="allow_public_docs" value="1" <?php checked( ! empty( $settings['allow_public_docs'] ) ); ?> />
+											<span class="rpub-taxonomy-meta">
+												<span class="rpub-taxonomy-name"><?php esc_html_e( 'Enable public API Docs page', 'royal-publisher' ); ?></span>
+												<span class="rpub-taxonomy-sub"><code>/?rpub_api_docs=1</code> &middot; <?php esc_html_e( 'Shares a public, read-only API rules and endpoints reference page with anyone (marked noindex; never exposes keys, authors, logs, or site-specific scope settings).', 'royal-publisher' ); ?></span>
+											</span>
+										</label>
 										<label class="rpub-taxonomy-item" for="rpub-allow-elementor-discovery">
 											<input id="rpub-allow-elementor-discovery" type="checkbox" name="allow_elementor_discovery" value="1" <?php checked( $allow_elementor_discovery ); ?> />
 											<span class="rpub-taxonomy-meta">

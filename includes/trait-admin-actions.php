@@ -26,7 +26,7 @@ trait Royal_Publisher_Admin_Actions {
 	}
 
 	private static function redirect_notice( $code, $tab = 'settings' ) {
-		$tab = in_array( $tab, array( 'dashboard', 'settings', 'activity', 'about' ), true ) ? $tab : 'settings';
+		$tab = in_array( $tab, array( 'dashboard', 'settings', 'activity', 'api', 'about' ), true ) ? $tab : 'settings';
 		wp_safe_redirect( admin_url( 'options-general.php?page=royal-publisher&tab=' . $tab . '&rpub_notice=' . $code ) );
 		exit;
 	}
@@ -125,6 +125,7 @@ trait Royal_Publisher_Admin_Actions {
 		$allow_menu_management      = array_key_exists( 'allow_menu_management', $extra ) ? (bool) $extra['allow_menu_management'] : ! empty( $settings['allow_menu_management'] );
 		$allow_taxonomy_management  = array_key_exists( 'allow_taxonomy_management', $extra ) ? (bool) $extra['allow_taxonomy_management'] : ! empty( $settings['allow_taxonomy_management'] );
 		$allow_elementor_discovery  = array_key_exists( 'allow_elementor_discovery', $extra ) ? (bool) $extra['allow_elementor_discovery'] : ! empty( $settings['allow_elementor_discovery'] );
+		$allow_public_docs          = array_key_exists( 'allow_public_docs', $extra ) ? (bool) $extra['allow_public_docs'] : ! empty( $settings['allow_public_docs'] );
 
 		$author_id       = absint( $author_id );
 		$require_publish = self::requires_publish_capability( $allowed_statuses, $allow_edit_published );
@@ -205,6 +206,7 @@ trait Royal_Publisher_Admin_Actions {
 		$settings['allow_menu_management']     = $allow_menu_management;
 		$settings['allow_taxonomy_management'] = $allow_taxonomy_management;
 		$settings['allow_elementor_discovery'] = $allow_elementor_discovery;
+		$settings['allow_public_docs']         = $allow_public_docs;
 		if ( array_key_exists( 'allowed_managed_taxonomies', $extra ) ) {
 			$settings['allowed_managed_taxonomies'] = self::sanitize_allowed_managed_taxonomies_for_save( $extra['allowed_managed_taxonomies'] );
 		} else {
@@ -236,8 +238,12 @@ trait Royal_Publisher_Admin_Actions {
 			$settings['author_id'] = absint( $author_id );
 		}
 		if ( is_array( $allowed_post_types ) ) {
-			$available                      = array_keys( self::available_post_types() );
-			$settings['allowed_post_types'] = array_values( array_intersect( self::saved_allowed_post_types( $allowed_post_types ), $available ) );
+			$saved_req = self::saved_allowed_post_types( $allowed_post_types );
+			if ( ! empty( $saved_req ) ) {
+				$available                      = array_keys( self::available_post_types() );
+				$existing_unavailable           = self::unavailable_saved_post_types( $settings );
+				$settings['allowed_post_types'] = array_values( array_unique( array_merge( array_intersect( $saved_req, $available ), $existing_unavailable ) ) );
+			}
 		}
 		if ( '' !== $default_post_type ) {
 			$settings['post_type'] = self::sanitize_post_type( $default_post_type );
@@ -415,6 +421,8 @@ trait Royal_Publisher_Admin_Actions {
 			'allowed_managed_taxonomies' => $allowed_managed_taxonomies,
 			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 			'allow_elementor_discovery'  => ! empty( $_POST['allow_elementor_discovery'] ) && '0' !== (string) $_POST['allow_elementor_discovery'],
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+			'allow_public_docs'          => ! empty( $_POST['allow_public_docs'] ) && '0' !== (string) $_POST['allow_public_docs'],
 		);
 		if ( $default_status_submitted ) {
 			$extra['default_status'] = $default_status;
@@ -558,6 +566,8 @@ trait Royal_Publisher_Admin_Actions {
 			'allowed_managed_taxonomies' => $allowed_managed_taxonomies,
 			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
 			'allow_elementor_discovery'  => ! empty( $_POST['allow_elementor_discovery'] ) && '0' !== (string) $_POST['allow_elementor_discovery'],
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above.
+			'allow_public_docs'          => ! empty( $_POST['allow_public_docs'] ) && '0' !== (string) $_POST['allow_public_docs'],
 		);
 		if ( $default_status_submitted ) {
 			$extra['default_status'] = $default_status;
