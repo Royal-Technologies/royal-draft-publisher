@@ -2,12 +2,12 @@
 /**
  * Post create/list/get/update endpoints and activity logging.
  *
- * @package RoyalDraftPublisher
+ * @package RoyalPublisher
  */
 
 defined( 'ABSPATH' ) || exit;
 
-trait Royal_Draft_Publisher_Posts {
+trait Royal_Publisher_Posts {
 
 	public static function route_create_post( $request ) {
 		$settings  = self::settings();
@@ -17,7 +17,7 @@ trait Royal_Draft_Publisher_Posts {
 		}
 		$request_id = self::str_param( $request, 'client_request_id' );
 		if ( ! self::valid_request_id( $request_id ) ) {
-			return self::error( 'rdp_invalid_request_id', __( 'A client_request_id of 8-128 letters, numbers, dashes or underscores is required.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_request_id', __( 'A client_request_id of 8-128 letters, numbers, dashes or underscores is required.', 'royal-publisher' ), 422 );
 		}
 		$allowed_post_types = self::active_allowed_post_types( $settings );
 		$existing           = self::find_by_request_id( $request_id, $allowed_post_types );
@@ -27,8 +27,8 @@ trait Royal_Draft_Publisher_Posts {
 
 		if ( empty( $settings['allow_create'] ) ) {
 			return self::error(
-				'rdp_create_disabled',
-				__( 'Creating new items via the API is disabled in plugin settings.', 'royal-draft-publisher' ),
+				'rpub_create_disabled',
+				__( 'Creating new items via the API is disabled in plugin settings.', 'royal-publisher' ),
 				403
 			);
 		}
@@ -38,8 +38,8 @@ trait Royal_Draft_Publisher_Posts {
 		if ( null !== $raw_status ) {
 			if ( ! is_string( $raw_status ) || ! in_array( $raw_status, $allowed_statuses, true ) ) {
 				return self::error(
-					'rdp_status_not_allowed',
-					__( 'The requested post status is not permitted by the current plugin settings.', 'royal-draft-publisher' ),
+					'rpub_status_not_allowed',
+					__( 'The requested post status is not permitted by the current plugin settings.', 'royal-publisher' ),
 					422,
 					array( 'allowed_statuses' => $allowed_statuses )
 				);
@@ -52,10 +52,10 @@ trait Royal_Draft_Publisher_Posts {
 		$needs_publish_cap = in_array( $target_status, array( 'future', 'publish' ), true );
 		if ( ! self::valid_author( (int) $settings['author_id'], $needs_publish_cap, $post_type ) ) {
 			return self::error(
-				'rdp_invalid_author',
+				'rpub_invalid_author',
 				sprintf(
 					/* translators: %s: post type slug. */
-					__( 'The configured post author does not have the required capabilities for the "%s" post type.', 'royal-draft-publisher' ),
+					__( 'The configured post author does not have the required capabilities for the "%s" post type.', 'royal-publisher' ),
 					$post_type
 				),
 				403,
@@ -69,10 +69,10 @@ trait Royal_Draft_Publisher_Posts {
 		$excerpt = sanitize_textarea_field( self::str_param( $request, 'excerpt' ) );
 
 		if ( '' === $title || mb_strlen( $title ) > 300 ) {
-			return self::error( 'rdp_invalid_title', __( 'A title of up to 300 characters is required.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_title', __( 'A title of up to 300 characters is required.', 'royal-publisher' ), 422 );
 		}
 		if ( '' === trim( $content ) || mb_strlen( $content ) > 500000 ) {
-			return self::error( 'rdp_invalid_content', __( 'Content is required and must be under 500,000 characters.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_content', __( 'Content is required and must be under 500,000 characters.', 'royal-publisher' ), 422 );
 		}
 		$slug_check = self::validate_slug( $slug );
 		if ( is_wp_error( $slug_check ) ) {
@@ -83,8 +83,8 @@ trait Royal_Draft_Publisher_Posts {
 		if ( $conflicts ) {
 			self::log( 'create_draft', 'slug_conflict', $conflicts[0]->ID, $slug );
 			return self::error(
-				'rdp_slug_conflict',
-				__( 'A post with this slug already exists.', 'royal-draft-publisher' ),
+				'rpub_slug_conflict',
+				__( 'A post with this slug already exists.', 'royal-publisher' ),
 				409,
 				array( 'existing_post' => self::post_summary( $conflicts[0] ) )
 			);
@@ -100,10 +100,10 @@ trait Royal_Draft_Publisher_Posts {
 			}
 		} elseif ( ( is_array( $raw_categories ) && ! empty( $raw_categories ) ) || ( null !== $raw_categories && ! is_array( $raw_categories ) ) ) {
 			return self::error(
-				'rdp_category_not_supported',
+				'rpub_category_not_supported',
 				sprintf(
 					/* translators: %s: post type slug. */
-					__( 'The "%s" post type does not support built-in categories.', 'royal-draft-publisher' ),
+					__( 'The "%s" post type does not support built-in categories.', 'royal-publisher' ),
 					$post_type
 				),
 				422,
@@ -115,10 +115,10 @@ trait Royal_Draft_Publisher_Posts {
 		$raw_tags      = $request->get_param( 'tags' );
 		if ( ! $supports_tags && ( ( is_array( $raw_tags ) && ! empty( $raw_tags ) ) || ( null !== $raw_tags && ! is_array( $raw_tags ) ) ) ) {
 			return self::error(
-				'rdp_tags_not_supported',
+				'rpub_tags_not_supported',
 				sprintf(
 					/* translators: %s: post type slug. */
-					__( 'The "%s" post type does not support built-in tags.', 'royal-draft-publisher' ),
+					__( 'The "%s" post type does not support built-in tags.', 'royal-publisher' ),
 					$post_type
 				),
 				422,
@@ -163,8 +163,8 @@ trait Royal_Draft_Publisher_Posts {
 			$pub_dt = DateTimeImmutable::createFromFormat( 'Y-m-d H:i:s', $post_date, wp_timezone() );
 			if ( $pub_dt && $pub_dt->getTimestamp() > ( time() + 120 ) ) {
 				return self::error(
-					'rdp_future_date_for_publish',
-					__( 'Use status "future" when setting a future post_date more than 2 minutes ahead.', 'royal-draft-publisher' ),
+					'rpub_future_date_for_publish',
+					__( 'Use status "future" when setting a future post_date more than 2 minutes ahead.', 'royal-publisher' ),
 					422
 				);
 			}
@@ -195,7 +195,7 @@ trait Royal_Draft_Publisher_Posts {
 		$post_id = wp_insert_post( wp_slash( $insert ), true );
 
 		if ( is_wp_error( $post_id ) || ! $post_id ) {
-			return self::error( 'rdp_create_failed', __( 'The post could not be created.', 'royal-draft-publisher' ), 500 );
+			return self::error( 'rpub_create_failed', __( 'The post could not be created.', 'royal-publisher' ), 500 );
 		}
 
 		if ( null !== $used_schedule_candidate ) {
@@ -215,8 +215,8 @@ trait Royal_Draft_Publisher_Posts {
 		if ( $featured_id ) {
 			set_post_thumbnail( $post_id, $featured_id );
 		}
-		update_post_meta( $post_id, '_rdp_client_request_id', $request_id );
-		update_post_meta( $post_id, '_rdp_source', 'royal-draft-publisher' );
+		update_post_meta( $post_id, '_rpub_client_request_id', $request_id );
+		update_post_meta( $post_id, '_rpub_source', 'royal-publisher' );
 		$seo = self::apply_seo( $post_id, $request );
 
 		$create_log_action = 'create_draft';
@@ -254,21 +254,21 @@ trait Royal_Draft_Publisher_Posts {
 			$status = $raw_status;
 		} else {
 			return self::error(
-				'rdp_invalid_status',
-				__( 'status must be one of: publish, draft, future, pending.', 'royal-draft-publisher' ),
+				'rpub_invalid_status',
+				__( 'status must be one of: publish, draft, future, pending.', 'royal-publisher' ),
 				422,
 				array( 'allowed_statuses' => $allowed_read_statuses )
 			);
 		}
 		$raw_page = $request->get_param( 'page' );
 		if ( null !== $raw_page && '' !== $raw_page && ( ! is_scalar( $raw_page ) || ! is_numeric( $raw_page ) ) ) {
-			return self::error( 'rdp_invalid_pagination', __( 'page must be a positive integer.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_pagination', __( 'page must be a positive integer.', 'royal-publisher' ), 422 );
 		}
 		$page = ( null === $raw_page || '' === $raw_page ) ? 1 : max( 1, absint( $raw_page ) );
 
 		$raw_per_page = $request->get_param( 'per_page' );
 		if ( null !== $raw_per_page && '' !== $raw_per_page && ( ! is_scalar( $raw_per_page ) || ! is_numeric( $raw_per_page ) ) ) {
-			return self::error( 'rdp_invalid_pagination', __( 'per_page must be an integer between 1 and 200.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_pagination', __( 'per_page must be an integer between 1 and 200.', 'royal-publisher' ), 422 );
 		}
 		$per_page = ( null === $raw_per_page || '' === $raw_per_page ) ? 100 : max( 1, min( 200, absint( $raw_per_page ) ) );
 
@@ -327,7 +327,7 @@ trait Royal_Draft_Publisher_Posts {
 		}
 		$post = get_post( absint( $request['id'] ) );
 		if ( ! $post || ! in_array( $post->post_type, $allowed_post_types, true ) || ! in_array( $post->post_status, array( 'draft', 'pending', 'publish', 'future' ), true ) ) {
-			return self::error( 'rdp_post_not_found', __( 'Post not found.', 'royal-draft-publisher' ), 404 );
+			return self::error( 'rpub_post_not_found', __( 'Post not found.', 'royal-publisher' ), 404 );
 		}
 		return self::ok( array( 'post' => self::post_summary( $post ) ) );
 	}
@@ -340,8 +340,8 @@ trait Royal_Draft_Publisher_Posts {
 		}
 		if ( empty( $settings['allow_edit'] ) ) {
 			return self::error(
-				'rdp_edit_disabled',
-				__( 'Editing existing items via the API is disabled in plugin settings.', 'royal-draft-publisher' ),
+				'rpub_edit_disabled',
+				__( 'Editing existing items via the API is disabled in plugin settings.', 'royal-publisher' ),
 				403
 			);
 		}
@@ -350,7 +350,7 @@ trait Royal_Draft_Publisher_Posts {
 
 		$post = get_post( absint( $request['id'] ) );
 		if ( ! $post || ! in_array( $post->post_type, $allowed_post_types, true ) ) {
-			return self::error( 'rdp_post_not_found', __( 'Post not found.', 'royal-draft-publisher' ), 404 );
+			return self::error( 'rpub_post_not_found', __( 'Post not found.', 'royal-publisher' ), 404 );
 		}
 		$post_type     = $post->post_type;
 		$req_post_type = $request->get_param( 'post_type' );
@@ -358,8 +358,8 @@ trait Royal_Draft_Publisher_Posts {
 			$req_slug = is_string( $req_post_type ) ? sanitize_key( $req_post_type ) : '';
 			if ( '' === $req_slug || $req_slug !== $req_post_type || $req_slug !== $post_type ) {
 				return self::error(
-					'rdp_post_type_mismatch',
-					__( 'Changing an existing item\'s post_type is not allowed.', 'royal-draft-publisher' ),
+					'rpub_post_type_mismatch',
+					__( 'Changing an existing item\'s post_type is not allowed.', 'royal-publisher' ),
 					422,
 					array(
 						'current_post_type' => $post_type,
@@ -370,8 +370,8 @@ trait Royal_Draft_Publisher_Posts {
 		if ( 'publish' === $post->post_status ) {
 			if ( ! $allow_edit_published ) {
 				return self::error(
-					'rdp_published_edit_disabled',
-					__( 'Editing already-published items is disabled in plugin settings.', 'royal-draft-publisher' ),
+					'rpub_published_edit_disabled',
+					__( 'Editing already-published items is disabled in plugin settings.', 'royal-publisher' ),
 					409,
 					array(
 						'current_status'   => $post->post_status,
@@ -381,8 +381,8 @@ trait Royal_Draft_Publisher_Posts {
 			}
 		} elseif ( ! in_array( $post->post_status, $allowed_statuses, true ) ) {
 			return self::error(
-				'rdp_not_draft',
-				__( 'This post status cannot be updated under the current plugin settings.', 'royal-draft-publisher' ),
+				'rpub_not_draft',
+				__( 'This post status cannot be updated under the current plugin settings.', 'royal-publisher' ),
 				409,
 				array(
 					'current_status'   => $post->post_status,
@@ -394,8 +394,8 @@ trait Royal_Draft_Publisher_Posts {
 		if ( null !== $raw_status ) {
 			if ( ! is_string( $raw_status ) || ! in_array( $raw_status, $allowed_statuses, true ) ) {
 				return self::error(
-					'rdp_status_not_allowed',
-					__( 'The requested post status is not permitted by the current plugin settings.', 'royal-draft-publisher' ),
+					'rpub_status_not_allowed',
+					__( 'The requested post status is not permitted by the current plugin settings.', 'royal-publisher' ),
 					422,
 					array( 'allowed_statuses' => $allowed_statuses )
 				);
@@ -407,10 +407,10 @@ trait Royal_Draft_Publisher_Posts {
 		$needs_publish_cap = ( 'publish' === $post->post_status ) || in_array( $target_status, array( 'future', 'publish' ), true );
 		if ( ! self::valid_author( (int) $settings['author_id'], $needs_publish_cap, $post_type ) ) {
 			return self::error(
-				'rdp_invalid_author',
+				'rpub_invalid_author',
 				sprintf(
 					/* translators: %s: post type slug. */
-					__( 'The configured post author does not have the required capabilities for the "%s" post type.', 'royal-draft-publisher' ),
+					__( 'The configured post author does not have the required capabilities for the "%s" post type.', 'royal-publisher' ),
 					$post_type
 				),
 				403,
@@ -426,7 +426,7 @@ trait Royal_Draft_Publisher_Posts {
 		if ( null !== $request->get_param( 'title' ) ) {
 			$title = sanitize_text_field( self::str_param( $request, 'title' ) );
 			if ( '' === $title || mb_strlen( $title ) > 300 ) {
-				return self::error( 'rdp_invalid_title', __( 'Title must be 1-300 characters.', 'royal-draft-publisher' ), 422 );
+				return self::error( 'rpub_invalid_title', __( 'Title must be 1-300 characters.', 'royal-publisher' ), 422 );
 			}
 			$update['post_title'] = $title;
 			$has_work             = true;
@@ -435,7 +435,7 @@ trait Royal_Draft_Publisher_Posts {
 		if ( null !== $request->get_param( 'content' ) ) {
 			$content = self::str_param( $request, 'content' );
 			if ( '' === trim( $content ) || mb_strlen( $content ) > 500000 ) {
-				return self::error( 'rdp_invalid_content', __( 'Content must be non-empty and under 500,000 characters.', 'royal-draft-publisher' ), 422 );
+				return self::error( 'rpub_invalid_content', __( 'Content must be non-empty and under 500,000 characters.', 'royal-publisher' ), 422 );
 			}
 			$update['post_content'] = self::sanitize_content( $content, $settings );
 			$has_work               = true;
@@ -457,8 +457,8 @@ trait Royal_Draft_Publisher_Posts {
 			$conflicts = self::find_posts_by_slug( $final_slug, $post->ID, $post_type );
 			if ( $conflicts ) {
 				return self::error(
-					'rdp_slug_conflict',
-					__( 'A post with this slug already exists.', 'royal-draft-publisher' ),
+					'rpub_slug_conflict',
+					__( 'A post with this slug already exists.', 'royal-publisher' ),
 					409,
 					array( 'existing_post' => self::post_summary( $conflicts[0] ) )
 				);
@@ -481,10 +481,10 @@ trait Royal_Draft_Publisher_Posts {
 				$has_non_meta = true;
 			} elseif ( ( is_array( $raw_categories ) && ! empty( $raw_categories ) ) || ! is_array( $raw_categories ) ) {
 				return self::error(
-					'rdp_category_not_supported',
+					'rpub_category_not_supported',
 					sprintf(
 						/* translators: %s: post type slug. */
-						__( 'The "%s" post type does not support built-in categories.', 'royal-draft-publisher' ),
+						__( 'The "%s" post type does not support built-in categories.', 'royal-publisher' ),
 						$post_type
 					),
 					422,
@@ -545,8 +545,8 @@ trait Royal_Draft_Publisher_Posts {
 			$pub_dt = DateTimeImmutable::createFromFormat( 'Y-m-d H:i:s', $effective_date, wp_timezone() );
 			if ( $pub_dt && $pub_dt->getTimestamp() > ( time() + 120 ) ) {
 				return self::error(
-					'rdp_future_date_for_publish',
-					__( 'Use status "future" when setting a future post_date more than 2 minutes ahead.', 'royal-draft-publisher' ),
+					'rpub_future_date_for_publish',
+					__( 'Use status "future" when setting a future post_date more than 2 minutes ahead.', 'royal-publisher' ),
 					422
 				);
 			}
@@ -560,10 +560,10 @@ trait Royal_Draft_Publisher_Posts {
 				$has_non_meta = true;
 			} elseif ( ( is_array( $raw_tags ) && ! empty( $raw_tags ) ) || ! is_array( $raw_tags ) ) {
 				return self::error(
-					'rdp_tags_not_supported',
+					'rpub_tags_not_supported',
 					sprintf(
 						/* translators: %s: post type slug. */
-						__( 'The "%s" post type does not support built-in tags.', 'royal-draft-publisher' ),
+						__( 'The "%s" post type does not support built-in tags.', 'royal-publisher' ),
 						$post_type
 					),
 					422,
@@ -594,13 +594,13 @@ trait Royal_Draft_Publisher_Posts {
 			$has_work = true;
 		}
 		if ( ! $has_work ) {
-			return self::error( 'rdp_nothing_to_update', __( 'No updatable fields were provided.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_nothing_to_update', __( 'No updatable fields were provided.', 'royal-publisher' ), 422 );
 		}
 
 		if ( $has_non_meta ) {
 			$result = wp_update_post( wp_slash( $update ), true );
 			if ( is_wp_error( $result ) || ! $result ) {
-				return self::error( 'rdp_update_failed', __( 'The post could not be updated.', 'royal-draft-publisher' ), 500 );
+				return self::error( 'rpub_update_failed', __( 'The post could not be updated.', 'royal-publisher' ), 500 );
 			}
 			if ( $supports_categories && null !== $category_ids ) {
 				wp_set_post_terms( $post->ID, $category_ids, 'category', false );
@@ -656,7 +656,7 @@ trait Royal_Draft_Publisher_Posts {
 	 * ------------------------------------------------------------------- */
 
 	private static function log( $action, $result, $object_id, $slug ) {
-		$log = get_option( RDP_LOG_OPTION, array() );
+		$log = get_option( RPUB_LOG_OPTION, array() );
 		if ( ! is_array( $log ) ) {
 			$log = array();
 		}
@@ -668,6 +668,6 @@ trait Royal_Draft_Publisher_Posts {
 			'slug'      => sanitize_text_field( (string) $slug ),
 			'ip_hash'   => substr( hash( 'sha256', self::client_ip() ), 0, 12 ),
 		) );
-		update_option( RDP_LOG_OPTION, array_slice( $log, 0, 50 ), false );
+		update_option( RPUB_LOG_OPTION, array_slice( $log, 0, 50 ), false );
 	}
 }

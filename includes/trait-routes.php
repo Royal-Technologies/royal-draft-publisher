@@ -2,12 +2,12 @@
 /**
  * REST route registration, ping, terms, slug checks, and media upload.
  *
- * @package RoyalDraftPublisher
+ * @package RoyalPublisher
  */
 
 defined( 'ABSPATH' ) || exit;
 
-trait Royal_Draft_Publisher_Routes {
+trait Royal_Publisher_Routes {
 
 	/* ---------------------------------------------------------------------
 	 * Routes
@@ -16,27 +16,27 @@ trait Royal_Draft_Publisher_Routes {
 	public static function register_routes() {
 		$auth = array( __CLASS__, 'authenticate' );
 
-		register_rest_route( RDP_NAMESPACE, '/ping', array(
+		register_rest_route( RPUB_NAMESPACE, '/ping', array(
 			'methods'             => 'GET',
 			'callback'            => array( __CLASS__, 'route_ping' ),
 			'permission_callback' => $auth,
 		) );
-		register_rest_route( RDP_NAMESPACE, '/categories', array(
+		register_rest_route( RPUB_NAMESPACE, '/categories', array(
 			'methods'             => 'GET',
 			'callback'            => array( __CLASS__, 'route_categories' ),
 			'permission_callback' => $auth,
 		) );
-		register_rest_route( RDP_NAMESPACE, '/terms', array(
+		register_rest_route( RPUB_NAMESPACE, '/terms', array(
 			'methods'             => 'POST',
 			'callback'            => array( __CLASS__, 'route_create_term' ),
 			'permission_callback' => $auth,
 		) );
-		register_rest_route( RDP_NAMESPACE, '/items', array(
+		register_rest_route( RPUB_NAMESPACE, '/items', array(
 			'methods'             => 'GET',
 			'callback'            => array( __CLASS__, 'route_items' ),
 			'permission_callback' => $auth,
 		) );
-		register_rest_route( RDP_NAMESPACE, '/check-slug', array(
+		register_rest_route( RPUB_NAMESPACE, '/check-slug', array(
 			'methods'             => 'GET',
 			'callback'            => array( __CLASS__, 'route_check_slug' ),
 			'permission_callback' => $auth,
@@ -44,17 +44,17 @@ trait Royal_Draft_Publisher_Routes {
 				'slug' => array( 'required' => true, 'type' => 'string' ),
 			),
 		) );
-		register_rest_route( RDP_NAMESPACE, '/media', array(
+		register_rest_route( RPUB_NAMESPACE, '/media', array(
 			'methods'             => 'POST',
 			'callback'            => array( __CLASS__, 'route_create_media' ),
 			'permission_callback' => $auth,
 		) );
-		register_rest_route( RDP_NAMESPACE, '/posts', array(
+		register_rest_route( RPUB_NAMESPACE, '/posts', array(
 			'methods'             => 'POST',
 			'callback'            => array( __CLASS__, 'route_create_post' ),
 			'permission_callback' => $auth,
 		) );
-		register_rest_route( RDP_NAMESPACE, '/posts/(?P<id>\d+)', array(
+		register_rest_route( RPUB_NAMESPACE, '/posts/(?P<id>\d+)', array(
 			array(
 				'methods'             => 'GET',
 				'callback'            => array( __CLASS__, 'route_get_post' ),
@@ -65,6 +65,57 @@ trait Royal_Draft_Publisher_Routes {
 				'callback'            => array( __CLASS__, 'route_update_post' ),
 				'permission_callback' => $auth,
 			),
+		) );
+		register_rest_route( RPUB_NAMESPACE, '/menus', array(
+			'methods'             => 'GET',
+			'callback'            => array( __CLASS__, 'route_menus' ),
+			'permission_callback' => $auth,
+		) );
+		register_rest_route( RPUB_NAMESPACE, '/menus/(?P<menu_id>\d+)/items', array(
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( __CLASS__, 'route_menu_items' ),
+				'permission_callback' => $auth,
+			),
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'route_create_menu_item' ),
+				'permission_callback' => $auth,
+			),
+		) );
+		register_rest_route( RPUB_NAMESPACE, '/menus/(?P<menu_id>\d+)/items/(?P<item_id>\d+)', array(
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'route_update_menu_item' ),
+				'permission_callback' => $auth,
+			),
+			array(
+				'methods'             => 'DELETE',
+				'callback'            => array( __CLASS__, 'route_delete_menu_item' ),
+				'permission_callback' => $auth,
+			),
+		) );
+		register_rest_route( RPUB_NAMESPACE, '/menus/(?P<menu_id>\d+)/items/(?P<item_id>\d+)/delete', array(
+			'methods'             => 'POST',
+			'callback'            => array( __CLASS__, 'route_delete_menu_item' ),
+			'permission_callback' => $auth,
+		) );
+		register_rest_route( RPUB_NAMESPACE, '/taxonomies/(?P<taxonomy>[a-zA-Z0-9_-]+)/terms', array(
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( __CLASS__, 'route_taxonomy_terms' ),
+				'permission_callback' => $auth,
+			),
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'route_create_taxonomy_term' ),
+				'permission_callback' => $auth,
+			),
+		) );
+		register_rest_route( RPUB_NAMESPACE, '/elementor/widgets', array(
+			'methods'             => 'GET',
+			'callback'            => array( __CLASS__, 'route_elementor_widgets' ),
+			'permission_callback' => $auth,
 		) );
 	}
 
@@ -101,8 +152,8 @@ trait Royal_Draft_Publisher_Routes {
 		$rate_limit           = self::rate_limit_status( $settings );
 
 		return self::ok( array(
-			'plugin'               => 'royal-draft-publisher',
-			'version'              => RDP_VERSION,
+			'plugin'               => 'royal-publisher',
+			'version'              => RPUB_VERSION,
 			'site_name'            => get_bloginfo( 'name' ),
 			'site_url'             => home_url( '/' ),
 			'author_id'            => $author ? $author->ID : 0,
@@ -130,6 +181,14 @@ trait Royal_Draft_Publisher_Routes {
 			'raw_html_active'         => self::raw_html_active( $settings ),
 			'relax_featured_filename' => ! empty( $settings['relax_featured_filename'] ),
 			'allow_page_template'     => ! empty( $settings['allow_page_template'] ),
+			'menu_management'         => ! empty( $settings['allow_menu_management'] ),
+			'allow_menu_management'   => ! empty( $settings['allow_menu_management'] ),
+			'allowed_menus'           => ! empty( $settings['allow_menu_management'] ) ? self::menus_list_payload() : array(),
+			'allowed_menu_locations'  => ! empty( $settings['allow_menu_management'] ) ? array_keys( get_registered_nav_menus() ) : array(),
+			'allow_taxonomy_management'  => ! empty( $settings['allow_taxonomy_management'] ),
+			'allowed_managed_taxonomies' => ! empty( $settings['allow_taxonomy_management'] ) ? self::active_allowed_managed_taxonomies( $settings ) : array(),
+			'allow_elementor_discovery'  => ! empty( $settings['allow_elementor_discovery'] ),
+			'elementor_active'           => self::is_elementor_active(),
 			'schedule_enabled'        => ! empty( $settings['schedule_enabled'] ),
 			'schedule_next'        => $candidate ? $candidate['post_date'] : '',
 			'site_timezone'        => wp_timezone_string(),
@@ -162,8 +221,8 @@ trait Royal_Draft_Publisher_Routes {
 		$settings = self::settings();
 		if ( empty( $settings['auto_create_terms'] ) ) {
 			return self::error(
-				'rdp_term_create_disabled',
-				__( 'Creating new taxonomy terms via the API is disabled in plugin settings.', 'royal-draft-publisher' ),
+				'rpub_term_create_disabled',
+				__( 'Creating new taxonomy terms via the API is disabled in plugin settings.', 'royal-publisher' ),
 				403
 			);
 		}
@@ -171,7 +230,7 @@ trait Royal_Draft_Publisher_Routes {
 		$raw_taxonomy = $request->get_param( 'taxonomy' );
 		$taxonomy     = ( null === $raw_taxonomy || '' === $raw_taxonomy ) ? 'category' : ( is_string( $raw_taxonomy ) ? sanitize_key( $raw_taxonomy ) : '' );
 		if ( '' === $taxonomy || ! taxonomy_exists( $taxonomy ) ) {
-			return self::error( 'rdp_taxonomy_not_found', __( 'Provide a valid registered taxonomy slug.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_taxonomy_not_found', __( 'Provide a valid registered taxonomy slug.', 'royal-publisher' ), 422 );
 		}
 
 		$allowed_post_types = self::active_allowed_post_types( $settings );
@@ -185,10 +244,10 @@ trait Royal_Draft_Publisher_Routes {
 			}
 			if ( ! $supported ) {
 				return self::error(
-					'rdp_taxonomy_not_supported',
+					'rpub_taxonomy_not_supported',
 					sprintf(
 						/* translators: %s: taxonomy slug. */
-						__( 'None of the enabled post types support the "%s" taxonomy.', 'royal-draft-publisher' ),
+						__( 'None of the enabled post types support the "%s" taxonomy.', 'royal-publisher' ),
 						$taxonomy
 					),
 					422,
@@ -205,13 +264,13 @@ trait Royal_Draft_Publisher_Routes {
 
 		$name = sanitize_text_field( self::str_param( $request, 'name' ) );
 		if ( '' === $name || mb_strlen( $name ) > 200 ) {
-			return self::error( 'rdp_invalid_term_name', __( 'A term name of 1-200 characters is required.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_term_name', __( 'A term name of 1-200 characters is required.', 'royal-publisher' ), 422 );
 		}
 
 		$raw_slug = self::str_param( $request, 'slug' );
 		$slug     = '' !== $raw_slug ? sanitize_title( $raw_slug ) : sanitize_title( $name );
 		if ( '' === $slug ) {
-			return self::error( 'rdp_invalid_term_slug', __( 'Provide a valid term slug.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_term_slug', __( 'Provide a valid term slug.', 'royal-publisher' ), 422 );
 		}
 
 		$existing = get_term_by( 'slug', $slug, $taxonomy );
@@ -235,7 +294,7 @@ trait Royal_Draft_Publisher_Routes {
 		$desc = sanitize_textarea_field( self::str_param( $request, 'description' ) );
 		if ( '' !== $desc ) {
 			if ( mb_strlen( $desc ) > 1000 ) {
-				return self::error( 'rdp_invalid_term_description', __( 'Term description must be 1,000 characters or fewer.', 'royal-draft-publisher' ), 422 );
+				return self::error( 'rpub_invalid_term_description', __( 'Term description must be 1,000 characters or fewer.', 'royal-publisher' ), 422 );
 			}
 			$args['description'] = $desc;
 		}
@@ -243,7 +302,7 @@ trait Royal_Draft_Publisher_Routes {
 		$raw_parent = $request->get_param( 'parent' );
 		if ( null !== $raw_parent && '' !== $raw_parent && 0 !== $raw_parent && '0' !== $raw_parent ) {
 			if ( ! is_taxonomy_hierarchical( $taxonomy ) ) {
-				return self::error( 'rdp_parent_not_supported', __( 'Only hierarchical taxonomies support a parent term.', 'royal-draft-publisher' ), 422 );
+				return self::error( 'rpub_parent_not_supported', __( 'Only hierarchical taxonomies support a parent term.', 'royal-publisher' ), 422 );
 			}
 			$parent_term = false;
 			if ( is_numeric( $raw_parent ) ) {
@@ -252,7 +311,7 @@ trait Royal_Draft_Publisher_Routes {
 				$parent_term = get_term_by( 'slug', sanitize_title( $raw_parent ), $taxonomy );
 			}
 			if ( ! $parent_term || is_wp_error( $parent_term ) ) {
-				return self::error( 'rdp_parent_not_found', __( 'The specified parent term does not exist in this taxonomy.', 'royal-draft-publisher' ), 422 );
+				return self::error( 'rpub_parent_not_found', __( 'The specified parent term does not exist in this taxonomy.', 'royal-publisher' ), 422 );
 			}
 			$args['parent'] = (int) $parent_term->term_id;
 		}
@@ -260,7 +319,7 @@ trait Royal_Draft_Publisher_Routes {
 		$inserted = wp_insert_term( wp_slash( $name ), $taxonomy, wp_slash( $args ) );
 		if ( is_wp_error( $inserted ) ) {
 			return self::error(
-				'rdp_term_create_failed',
+				'rpub_term_create_failed',
 				$inserted->get_error_message(),
 				422,
 				array( 'taxonomy' => $taxonomy )
@@ -320,7 +379,7 @@ trait Royal_Draft_Publisher_Routes {
 		}
 		$slug = sanitize_title( self::str_param( $request, 'slug' ) );
 		if ( '' === $slug ) {
-			return self::error( 'rdp_invalid_slug', __( 'A valid slug is required.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_slug', __( 'A valid slug is required.', 'royal-publisher' ), 422 );
 		}
 		$found = array();
 		foreach ( self::find_posts_by_slug( $slug, 0, $target_types ) as $post ) {
@@ -360,7 +419,7 @@ trait Royal_Draft_Publisher_Routes {
 			'post_type'      => $post_type,
 			'post_status'    => $statuses,
 			'posts_per_page' => 1,
-			'meta_key'       => '_rdp_client_request_id', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- small lookup by unique request ID.
+			'meta_key'       => '_rpub_client_request_id', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- small lookup by unique request ID.
 			'meta_value'     => $request_id, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- small lookup by unique request ID.
 		) );
 		return $posts ? $posts[0] : null;
@@ -386,7 +445,7 @@ trait Royal_Draft_Publisher_Routes {
 		$request_id = self::str_param( $request, 'client_request_id' );
 		if ( '' !== $request_id ) {
 			if ( ! self::valid_request_id( $request_id ) ) {
-				return self::error( 'rdp_invalid_request_id', __( 'client_request_id must be 8-128 letters, numbers, dashes or underscores.', 'royal-draft-publisher' ), 422 );
+				return self::error( 'rpub_invalid_request_id', __( 'client_request_id must be 8-128 letters, numbers, dashes or underscores.', 'royal-publisher' ), 422 );
 			}
 			$existing = self::find_by_request_id( $request_id, 'attachment' );
 			if ( $existing ) {
@@ -396,25 +455,25 @@ trait Royal_Draft_Publisher_Routes {
 
 		$files = $request->get_file_params();
 		if ( empty( $files['file'] ) || ! is_array( $files['file'] ) ) {
-			return self::error( 'rdp_no_file', __( 'No image file was uploaded. Send it as multipart field "file".', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_no_file', __( 'No image file was uploaded. Send it as multipart field "file".', 'royal-publisher' ), 422 );
 		}
 		$file = $files['file'];
 		if ( ! isset( $file['error'] ) || UPLOAD_ERR_OK !== (int) $file['error'] ) {
-			return self::error( 'rdp_upload_error', __( 'The upload failed on the server.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_upload_error', __( 'The upload failed on the server.', 'royal-publisher' ), 422 );
 		}
 
 		$filename = isset( $file['name'] ) && is_string( $file['name'] ) ? $file['name'] : '';
 		if ( 1 !== preg_match( '/^[a-z0-9][a-z0-9_-]*\.(jpg|jpeg|png|webp)$/', $filename ) ) {
-			return self::error( 'rdp_invalid_filename', __( 'Filename must be lowercase letters, numbers, dashes or underscores, ending in .jpg, .jpeg, .png or .webp.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_filename', __( 'Filename must be lowercase letters, numbers, dashes or underscores, ending in .jpg, .jpeg, .png or .webp.', 'royal-publisher' ), 422 );
 		}
 
 		$max_bytes = (int) $settings['max_image_mb'] * MB_IN_BYTES;
 		if ( empty( $file['size'] ) || (int) $file['size'] > $max_bytes ) {
 			return self::error(
-				'rdp_file_too_large',
+				'rpub_file_too_large',
 				sprintf(
 					/* translators: %d: maximum size in MB. */
-					__( 'Image exceeds the %d MB limit.', 'royal-draft-publisher' ),
+					__( 'Image exceeds the %d MB limit.', 'royal-publisher' ),
 					(int) $settings['max_image_mb']
 				),
 				422
@@ -428,7 +487,7 @@ trait Royal_Draft_Publisher_Routes {
 		);
 		$check = wp_check_filetype_and_ext( $file['tmp_name'], $filename, $allowed_mimes );
 		if ( empty( $check['ext'] ) || empty( $check['type'] ) || false === @getimagesize( $file['tmp_name'] ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- invalid image is handled as a validation error.
-			return self::error( 'rdp_invalid_image', __( 'The uploaded file is not a valid JPG, PNG or WebP image.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_image', __( 'The uploaded file is not a valid JPG, PNG or WebP image.', 'royal-publisher' ), 422 );
 		}
 
 		// Never silently rename: an existing attachment with the same filename is a conflict.
@@ -455,8 +514,8 @@ trait Royal_Draft_Publisher_Routes {
 			if ( $attached && basename( $attached ) === $filename ) {
 				self::log( 'upload_media', 'filename_conflict', $existing_id, $filename );
 				return self::error(
-					'rdp_filename_conflict',
-					__( 'An image with this exact filename already exists.', 'royal-draft-publisher' ),
+					'rpub_filename_conflict',
+					__( 'An image with this exact filename already exists.', 'royal-publisher' ),
 					409,
 					array( 'media' => self::media_summary( $existing_id ) )
 				);
@@ -465,10 +524,10 @@ trait Royal_Draft_Publisher_Routes {
 
 		$uploads = wp_upload_dir();
 		if ( ! empty( $uploads['error'] ) ) {
-			return self::error( 'rdp_upload_dir_error', __( 'The uploads directory is not available.', 'royal-draft-publisher' ), 500 );
+			return self::error( 'rpub_upload_dir_error', __( 'The uploads directory is not available.', 'royal-publisher' ), 500 );
 		}
 		if ( file_exists( trailingslashit( $uploads['path'] ) . $filename ) ) {
-			return self::error( 'rdp_filename_conflict', __( 'A file with this exact filename already exists in the uploads folder.', 'royal-draft-publisher' ), 409 );
+			return self::error( 'rpub_filename_conflict', __( 'A file with this exact filename already exists in the uploads folder.', 'royal-publisher' ), 409 );
 		}
 
 		require_once ABSPATH . 'wp-admin/includes/file.php';
@@ -487,13 +546,13 @@ trait Royal_Draft_Publisher_Routes {
 
 		if ( ! is_array( $moved ) || ! empty( $moved['error'] ) || empty( $moved['file'] ) ) {
 			remove_filter( 'big_image_size_threshold', '__return_false' );
-			return self::error( 'rdp_upload_error', __( 'The image could not be saved.', 'royal-draft-publisher' ), 500 );
+			return self::error( 'rpub_upload_error', __( 'The image could not be saved.', 'royal-publisher' ), 500 );
 		}
 		if ( basename( $moved['file'] ) !== $filename ) {
 			// Another plugin or filter renamed the file; do not accept a different name.
 			@unlink( $moved['file'] ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- cleanup of a rejected upload.
 			remove_filter( 'big_image_size_threshold', '__return_false' );
-			return self::error( 'rdp_filename_changed', __( 'The server changed the filename, so the upload was rejected.', 'royal-draft-publisher' ), 500 );
+			return self::error( 'rpub_filename_changed', __( 'The server changed the filename, so the upload was rejected.', 'royal-publisher' ), 500 );
 		}
 
 		$alt_text = sanitize_text_field( self::str_param( $request, 'alt_text' ) );
@@ -519,7 +578,7 @@ trait Royal_Draft_Publisher_Routes {
 		if ( is_wp_error( $attachment_id ) || ! $attachment_id ) {
 			@unlink( $moved['file'] ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- cleanup of a failed attachment.
 			remove_filter( 'big_image_size_threshold', '__return_false' );
-			return self::error( 'rdp_attachment_error', __( 'The image could not be added to the media library.', 'royal-draft-publisher' ), 500 );
+			return self::error( 'rpub_attachment_error', __( 'The image could not be added to the media library.', 'royal-publisher' ), 500 );
 		}
 
 		$metadata = wp_generate_attachment_metadata( $attachment_id, $moved['file'] );
@@ -531,9 +590,9 @@ trait Royal_Draft_Publisher_Routes {
 		if ( '' !== $alt_text ) {
 			update_post_meta( $attachment_id, '_wp_attachment_image_alt', wp_slash( $alt_text ) );
 		}
-		update_post_meta( $attachment_id, '_rdp_purpose', $purpose );
+		update_post_meta( $attachment_id, '_rpub_purpose', $purpose );
 		if ( '' !== $request_id ) {
-			update_post_meta( $attachment_id, '_rdp_client_request_id', $request_id );
+			update_post_meta( $attachment_id, '_rpub_client_request_id', $request_id );
 		}
 
 		self::log( 'upload_media', 'success', $attachment_id, $filename );

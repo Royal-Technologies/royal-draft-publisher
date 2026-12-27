@@ -24,7 +24,7 @@ jobs:
       - name: Extract Plugin Version
         id: get_version
         run: |
-          VERSION=$(grep -i "Version:" royal-draft-publisher.php | head -1 | awk -F':' '{print $2}' | tr -d ' \r\n')
+          VERSION=$(grep -i "Version:" royal-publisher.php | head -1 | awk -F':' '{print $2}' | tr -d ' \r\n')
           echo "Detected version: $VERSION"
           echo "version=$VERSION" >> $GITHUB_OUTPUT
 
@@ -36,7 +36,7 @@ jobs:
 
       - name: Package Plugin (WordPress Standard Structure)
         run: |
-          mkdir -p build_dir/royal-draft-publisher
+          mkdir -p build_dir/royal-publisher
 
           # Copy plugin runtime files except git/ci, local docs, scripts, and build artifacts
           rsync -av --exclude='.git*' \
@@ -52,18 +52,18 @@ jobs:
                     --exclude='package' \
                     --exclude='*.zip' \
                     --exclude='*.bat' \
-                    ./ build_dir/royal-draft-publisher/
+                    ./ build_dir/royal-publisher/
 
           cd build_dir
-          zip -r ../royal-draft-publisher.zip royal-draft-publisher/
+          zip -r ../royal-publisher.zip royal-publisher/
           cd ..
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.get_version.outputs.tag }}
-          name: Royal Draft Publisher v${{ steps.get_version.outputs.version }}
-          files: royal-draft-publisher.zip
+          name: Royal Publisher v${{ steps.get_version.outputs.version }}
+          files: royal-publisher.zip
           make_latest: true
           generate_release_notes: true
         env:

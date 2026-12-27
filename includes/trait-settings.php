@@ -2,12 +2,12 @@
 /**
  * Defaults, status/post-type helpers, and option sanitizers.
  *
- * @package RoyalDraftPublisher
+ * @package RoyalPublisher
  */
 
 defined( 'ABSPATH' ) || exit;
 
-trait Royal_Draft_Publisher_Settings {
+trait Royal_Publisher_Settings {
 
 	private static function defaults() {
 		return array(
@@ -37,8 +37,12 @@ trait Royal_Draft_Publisher_Settings {
 			'meta_max_length'         => 10000,
 			'auto_create_terms'       => false,
 			'allow_raw_html'          => false,
-			'relax_featured_filename' => false,
-			'allow_page_template'     => false,
+			'relax_featured_filename'    => false,
+			'allow_page_template'        => false,
+			'allow_menu_management'      => false,
+			'allow_taxonomy_management'  => false,
+			'allowed_managed_taxonomies' => array(),
+			'allow_elementor_discovery'  => false,
 		);
 	}
 
@@ -52,12 +56,12 @@ trait Royal_Draft_Publisher_Settings {
 
 	private static function status_label( $status ) {
 		if ( 'future' === $status ) {
-			return __( 'Schedule', 'royal-draft-publisher' );
+			return __( 'Schedule', 'royal-publisher' );
 		}
 		if ( 'publish' === $status ) {
-			return __( 'Publish', 'royal-draft-publisher' );
+			return __( 'Publish', 'royal-publisher' );
 		}
-		return __( 'Draft', 'royal-draft-publisher' );
+		return __( 'Draft', 'royal-publisher' );
 	}
 
 	private static function sanitize_allowed_statuses( $raw ) {
@@ -227,7 +231,7 @@ trait Royal_Draft_Publisher_Settings {
 		}
 		return sprintf(
 			/* translators: 1: default post type label, 2: number of additional allowed post types. */
-			__( '%1$s +%2$d', 'royal-draft-publisher' ),
+			__( '%1$s +%2$d', 'royal-publisher' ),
 			self::post_type_label( $default_post_type ),
 			$count - 1
 		);
@@ -264,8 +268,8 @@ trait Royal_Draft_Publisher_Settings {
 		}
 		if ( ! is_string( $raw ) ) {
 			return self::error(
-				'rdp_post_type_not_allowed',
-				__( 'post_type must be a valid enabled post type slug string.', 'royal-draft-publisher' ),
+				'rpub_post_type_not_allowed',
+				__( 'post_type must be a valid enabled post type slug string.', 'royal-publisher' ),
 				422,
 				array( 'allowed_post_types' => $allowed )
 			);
@@ -273,10 +277,10 @@ trait Royal_Draft_Publisher_Settings {
 		$slug = sanitize_key( $raw );
 		if ( '' === $slug || $slug !== $raw || ! in_array( $slug, $allowed, true ) ) {
 			return self::error(
-				'rdp_post_type_not_allowed',
+				'rpub_post_type_not_allowed',
 				sprintf(
 					/* translators: %s: post type slug. */
-					__( 'Post type "%s" is not enabled in plugin settings.', 'royal-draft-publisher' ),
+					__( 'Post type "%s" is not enabled in plugin settings.', 'royal-publisher' ),
 					$raw
 				),
 				422,
@@ -291,7 +295,7 @@ trait Royal_Draft_Publisher_Settings {
 
 	private static function available_page_templates( $post_type, $post = null ) {
 		$templates = array(
-			'default' => __( 'Default template', 'royal-draft-publisher' ),
+			'default' => __( 'Default template', 'royal-publisher' ),
 		);
 		$theme = function_exists( 'wp_get_theme' ) ? wp_get_theme() : null;
 		if ( is_object( $theme ) && method_exists( $theme, 'get_page_templates' ) ) {
@@ -370,10 +374,10 @@ trait Royal_Draft_Publisher_Settings {
 	private static function post_type_label( $post_type ) {
 		$post_type = self::sanitize_post_type( $post_type );
 		if ( 'post' === $post_type ) {
-			return __( 'Post', 'royal-draft-publisher' );
+			return __( 'Post', 'royal-publisher' );
 		}
 		if ( 'page' === $post_type ) {
-			return __( 'Page', 'royal-draft-publisher' );
+			return __( 'Page', 'royal-publisher' );
 		}
 		$types = self::available_post_types();
 		if ( isset( $types[ $post_type ] ) ) {
@@ -394,7 +398,7 @@ trait Royal_Draft_Publisher_Settings {
 	private static function taxonomy_label( $tax_slug, $tax_obj ) {
 		$tax_slug = sanitize_key( (string) $tax_slug );
 		if ( 'language' === $tax_slug ) {
-			return __( 'Languages', 'royal-draft-publisher' );
+			return __( 'Languages', 'royal-publisher' );
 		}
 		if ( is_object( $tax_obj ) && isset( $tax_obj->labels->name ) && is_string( $tax_obj->labels->name ) && '' !== trim( $tax_obj->labels->name ) ) {
 			$label = trim( $tax_obj->labels->name );
@@ -427,10 +431,10 @@ trait Royal_Draft_Publisher_Settings {
 
 	private static function post_type_unavailable_error( $post_type ) {
 		return self::error(
-			'rdp_post_type_unavailable',
+			'rpub_post_type_unavailable',
 			sprintf(
 				/* translators: %s: post type slug. */
-				__( 'The configured post type "%s" is not currently registered or available on this site.', 'royal-draft-publisher' ),
+				__( 'The configured post type "%s" is not currently registered or available on this site.', 'royal-publisher' ),
 				$post_type
 			),
 			422,
@@ -514,31 +518,31 @@ trait Royal_Draft_Publisher_Settings {
 			$statuses = self::allowed_post_statuses( $post_mode );
 		}
 		if ( array( 'draft' ) === $statuses ) {
-			return __( 'Draft-Only', 'royal-draft-publisher' );
+			return __( 'Draft-Only', 'royal-publisher' );
 		}
 		if ( array( 'future' ) === $statuses ) {
-			return __( 'Schedule-Only', 'royal-draft-publisher' );
+			return __( 'Schedule-Only', 'royal-publisher' );
 		}
 		if ( array( 'publish' ) === $statuses ) {
-			return __( 'Publish-Only', 'royal-draft-publisher' );
+			return __( 'Publish-Only', 'royal-publisher' );
 		}
 		if ( array( 'draft', 'future' ) === $statuses ) {
-			return __( 'Draft & Schedule', 'royal-draft-publisher' );
+			return __( 'Draft & Schedule', 'royal-publisher' );
 		}
 		if ( array( 'draft', 'publish' ) === $statuses ) {
-			return __( 'Draft & Publish', 'royal-draft-publisher' );
+			return __( 'Draft & Publish', 'royal-publisher' );
 		}
 		if ( array( 'future', 'publish' ) === $statuses ) {
-			return __( 'Schedule & Publish', 'royal-draft-publisher' );
+			return __( 'Schedule & Publish', 'royal-publisher' );
 		}
 		if ( array( 'draft', 'future', 'publish' ) === $statuses ) {
-			return __( 'Draft, Schedule & Publish', 'royal-draft-publisher' );
+			return __( 'Draft, Schedule & Publish', 'royal-publisher' );
 		}
-		return __( 'Custom Statuses', 'royal-draft-publisher' );
+		return __( 'Custom Statuses', 'royal-publisher' );
 	}
 
 	private static function settings() {
-		$saved = get_option( RDP_OPTION, array() );
+		$saved = get_option( RPUB_OPTION, array() );
 		if ( ! is_array( $saved ) ) {
 			$saved = array();
 		}
@@ -546,6 +550,6 @@ trait Royal_Draft_Publisher_Settings {
 	}
 
 	private static function save_settings( $settings ) {
-		update_option( RDP_OPTION, $settings, false );
+		update_option( RPUB_OPTION, $settings, false );
 	}
 }

@@ -1,20 +1,20 @@
-/* global Swal, rdpAdmin */
+/* global Swal, rpubAdmin */
 (function () {
 	'use strict';
 
-	if (typeof rdpAdmin === 'undefined') {
+	if (typeof rpubAdmin === 'undefined') {
 		return;
 	}
 
-	var i18n = rdpAdmin.i18n || {};
-	var postTypesMeta = rdpAdmin.postTypes || {};
+	var i18n = rpubAdmin.i18n || {};
+	var postTypesMeta = rpubAdmin.postTypes || {};
 	var state = {
-		hasKey: Boolean(rdpAdmin.hasKey)
+		hasKey: Boolean(rpubAdmin.hasKey)
 	};
 
 	// Instant client-side tab switching with URL sync and no-JS fallback.
-	var tabLinks = Array.prototype.slice.call(document.querySelectorAll('.rdp-tabs .rdp-tab[data-tab]'));
-	var tabPanels = Array.prototype.slice.call(document.querySelectorAll('.rdp-tab-panel[data-tab-panel]'));
+	var tabLinks = Array.prototype.slice.call(document.querySelectorAll('.rpub-tabs .rpub-tab[data-tab]'));
+	var tabPanels = Array.prototype.slice.call(document.querySelectorAll('.rpub-tab-panel[data-tab-panel]'));
 	var validTabs = ['dashboard', 'settings', 'activity', 'about'];
 
 	function tabFromLocation() {
@@ -36,7 +36,7 @@
 
 		tabLinks.forEach(function (link) {
 			var isActive = link.dataset.tab === target;
-			link.classList.toggle('rdp-tab--active', isActive);
+			link.classList.toggle('rpub-tab--active', isActive);
 			link.setAttribute('aria-selected', isActive ? 'true' : 'false');
 			if (isActive) {
 				link.setAttribute('aria-current', 'page');
@@ -51,7 +51,7 @@
 		});
 
 		if (pushUrl && targetHref && window.history && typeof window.history.pushState === 'function') {
-			window.history.pushState({ rdpTab: target }, '', targetHref);
+			window.history.pushState({ rpubTab: target }, '', targetHref);
 		}
 	}
 
@@ -94,86 +94,90 @@
 		});
 	}
 
-	var form = document.getElementById('rdp-settings-form');
-	var enabledInput = document.getElementById('rdp-enabled');
-	var authorSelect = document.getElementById('rdp-author');
-	var authorWarn = document.getElementById('rdp-author-admin-warn');
-	var authorEditWarn = document.getElementById('rdp-author-edit-warn');
-	var authorEditWarnText = document.getElementById('rdp-author-edit-warn-text');
-	var authorPublishWarn = document.getElementById('rdp-author-publish-warn');
-	var authorPublishWarnText = document.getElementById('rdp-author-publish-warn-text');
-	var postTypeBox = document.getElementById('rdp-post-type-box');
-	var postTypeCount = document.getElementById('rdp-pt-count');
-	var postTypeSearch = document.getElementById('rdp-pt-search');
-	var postTypeSelectAllBtn = document.getElementById('rdp-pt-select-all');
-	var postTypeOnlyPostBtn = document.getElementById('rdp-pt-only-post');
-	var postTypeFilterEmpty = document.getElementById('rdp-pt-filter-empty');
-	var postTypeSelect = document.getElementById('rdp-post-type');
-	var postTypeMissingWarn = document.getElementById('rdp-post-type-missing-warn');
-	var summaryPostTypes = document.getElementById('rdp-summary-post-types');
-	var summaryStatuses = document.getElementById('rdp-summary-statuses');
-	var summaryPerms = document.getElementById('rdp-summary-perms');
-	var statusBox = document.getElementById('rdp-status-box');
-	var defaultStatusSelect = document.getElementById('rdp-default-status');
-	var publishWarn = document.getElementById('rdp-publish-warn');
-	var allowCreateInput = document.getElementById('rdp-allow-create');
-	var allowEditInput = document.getElementById('rdp-allow-edit');
-	var allowEditPubLabel = document.getElementById('rdp-allow-edit-pub-label');
-	var allowEditPubInput = document.getElementById('rdp-allow-edit-published');
-	var editPublishedWarn = document.getElementById('rdp-edit-published-warn');
-	var taxonomyBox = document.getElementById('rdp-taxonomy-box');
-	var taxonomyDesc = document.getElementById('rdp-taxonomy-desc');
-	var readMetaKeysInput = document.getElementById('rdp-read-meta-keys');
-	var writeMetaKeysInput = document.getElementById('rdp-write-meta-keys');
-	var writeMetaWarn = document.getElementById('rdp-write-meta-warn');
-	var rejectedMetaWarn = document.getElementById('rdp-rejected-meta-warn');
-	var rejectedMetaText = document.getElementById('rdp-rejected-meta-text');
-	var metaMaxLengthInput = document.getElementById('rdp-meta-max-length');
-	var autoCreateTermsInput = document.getElementById('rdp-auto-create-terms');
-	var relaxFeaturedFilenameInput = document.getElementById('rdp-relax-featured-filename');
-	var allowPageTemplateInput = document.getElementById('rdp-allow-page-template');
-	var allowRawHtmlInput = document.getElementById('rdp-allow-raw-html');
-	var rawHtmlWarn = document.getElementById('rdp-raw-html-warn');
-	var scheduleEnabledInput = document.getElementById('rdp-schedule-enabled');
-	var scheduleFields = document.getElementById('rdp-schedule-fields');
-	var scheduleStartInput = document.getElementById('rdp-schedule-start');
-	var scheduleTimeInput = document.getElementById('rdp-schedule-time');
-	var scheduleIntervalInput = document.getElementById('rdp-schedule-interval');
-	var scheduleNextPreview = document.getElementById('rdp-schedule-next-preview');
-	var schedulePastWarn = document.getElementById('rdp-schedule-past-warn');
-	var scheduleResetWrap = document.getElementById('rdp-schedule-reset-wrap');
-	var scheduleResetInput = document.getElementById('rdp-schedule-reset');
-	var maxImageInput = document.getElementById('rdp-max-image');
-	var hourlyLimitInput = document.getElementById('rdp-hourly-limit');
-	var hourlyLimitWarn = document.getElementById('rdp-hourly-limit-warn');
-	var rateUsageRow = document.getElementById('rdp-rate-usage-row');
-	var rateUsageText = document.getElementById('rdp-rate-usage-text');
-	var resetLimitBtn = document.getElementById('rdp-reset-limit-btn');
-	var resetLimitForm = document.getElementById('rdp-reset-limit-form');
-	var rateLimitChip = document.getElementById('rdp-chip-rate-limit');
-	var saveBtn = document.getElementById('rdp-save-btn');
-	var generateBtn = document.getElementById('rdp-generate-btn');
-	var revokeBtn = document.getElementById('rdp-revoke-btn');
-	var copyBaseBtn = document.getElementById('rdp-copy-base-btn');
-	var baseInput = document.getElementById('rdp-api-base-input');
+	var form = document.getElementById('rpub-settings-form');
+	var enabledInput = document.getElementById('rpub-enabled');
+	var authorSelect = document.getElementById('rpub-author');
+	var authorWarn = document.getElementById('rpub-author-admin-warn');
+	var authorEditWarn = document.getElementById('rpub-author-edit-warn');
+	var authorEditWarnText = document.getElementById('rpub-author-edit-warn-text');
+	var authorPublishWarn = document.getElementById('rpub-author-publish-warn');
+	var authorPublishWarnText = document.getElementById('rpub-author-publish-warn-text');
+	var postTypeBox = document.getElementById('rpub-post-type-box');
+	var postTypeCount = document.getElementById('rpub-pt-count');
+	var postTypeSearch = document.getElementById('rpub-pt-search');
+	var postTypeSelectAllBtn = document.getElementById('rpub-pt-select-all');
+	var postTypeOnlyPostBtn = document.getElementById('rpub-pt-only-post');
+	var postTypeFilterEmpty = document.getElementById('rpub-pt-filter-empty');
+	var postTypeSelect = document.getElementById('rpub-post-type');
+	var postTypeMissingWarn = document.getElementById('rpub-post-type-missing-warn');
+	var summaryPostTypes = document.getElementById('rpub-summary-post-types');
+	var summaryStatuses = document.getElementById('rpub-summary-statuses');
+	var summaryPerms = document.getElementById('rpub-summary-perms');
+	var statusBox = document.getElementById('rpub-status-box');
+	var defaultStatusSelect = document.getElementById('rpub-default-status');
+	var publishWarn = document.getElementById('rpub-publish-warn');
+	var allowCreateInput = document.getElementById('rpub-allow-create');
+	var allowEditInput = document.getElementById('rpub-allow-edit');
+	var allowEditPubLabel = document.getElementById('rpub-allow-edit-pub-label');
+	var allowEditPubInput = document.getElementById('rpub-allow-edit-published');
+	var editPublishedWarn = document.getElementById('rpub-edit-published-warn');
+	var taxonomyBox = document.getElementById('rpub-taxonomy-box');
+	var taxonomyDesc = document.getElementById('rpub-taxonomy-desc');
+	var readMetaKeysInput = document.getElementById('rpub-read-meta-keys');
+	var writeMetaKeysInput = document.getElementById('rpub-write-meta-keys');
+	var writeMetaWarn = document.getElementById('rpub-write-meta-warn');
+	var rejectedMetaWarn = document.getElementById('rpub-rejected-meta-warn');
+	var rejectedMetaText = document.getElementById('rpub-rejected-meta-text');
+	var metaMaxLengthInput = document.getElementById('rpub-meta-max-length');
+	var autoCreateTermsInput = document.getElementById('rpub-auto-create-terms');
+	var relaxFeaturedFilenameInput = document.getElementById('rpub-relax-featured-filename');
+	var allowPageTemplateInput = document.getElementById('rpub-allow-page-template');
+	var allowMenuManagementInput = document.getElementById('rpub-allow-menu-management');
+	var allowTaxonomyManagementInput = document.getElementById('rpub-allow-taxonomy-management');
+	var managedTaxWrap = document.getElementById('rpub-managed-tax-wrap');
+	var allowElementorDiscoveryInput = document.getElementById('rpub-allow-elementor-discovery');
+	var allowRawHtmlInput = document.getElementById('rpub-allow-raw-html');
+	var rawHtmlWarn = document.getElementById('rpub-raw-html-warn');
+	var scheduleEnabledInput = document.getElementById('rpub-schedule-enabled');
+	var scheduleFields = document.getElementById('rpub-schedule-fields');
+	var scheduleStartInput = document.getElementById('rpub-schedule-start');
+	var scheduleTimeInput = document.getElementById('rpub-schedule-time');
+	var scheduleIntervalInput = document.getElementById('rpub-schedule-interval');
+	var scheduleNextPreview = document.getElementById('rpub-schedule-next-preview');
+	var schedulePastWarn = document.getElementById('rpub-schedule-past-warn');
+	var scheduleResetWrap = document.getElementById('rpub-schedule-reset-wrap');
+	var scheduleResetInput = document.getElementById('rpub-schedule-reset');
+	var maxImageInput = document.getElementById('rpub-max-image');
+	var hourlyLimitInput = document.getElementById('rpub-hourly-limit');
+	var hourlyLimitWarn = document.getElementById('rpub-hourly-limit-warn');
+	var rateUsageRow = document.getElementById('rpub-rate-usage-row');
+	var rateUsageText = document.getElementById('rpub-rate-usage-text');
+	var resetLimitBtn = document.getElementById('rpub-reset-limit-btn');
+	var resetLimitForm = document.getElementById('rpub-reset-limit-form');
+	var rateLimitChip = document.getElementById('rpub-chip-rate-limit');
+	var saveBtn = document.getElementById('rpub-save-btn');
+	var generateBtn = document.getElementById('rpub-generate-btn');
+	var revokeBtn = document.getElementById('rpub-revoke-btn');
+	var copyBaseBtn = document.getElementById('rpub-copy-base-btn');
+	var baseInput = document.getElementById('rpub-api-base-input');
 
-	var heroPill = document.getElementById('rdp-hero-status-pill');
-	var kpiPostType = document.getElementById('rdp-kpi-post-type');
-	var kpiMode = document.getElementById('rdp-kpi-mode');
-	var kpiMaxMb = document.getElementById('rdp-kpi-max-mb');
-	var keyPanel = document.getElementById('rdp-key-panel');
-	var logBody = document.getElementById('rdp-log-tbody');
-	var logEmpty = document.getElementById('rdp-log-empty');
-	var logFilterEmpty = document.getElementById('rdp-log-filter-empty');
-	var logTableWrap = document.getElementById('rdp-log-table-wrap');
-	var logToolbar = document.getElementById('rdp-activity-toolbar');
-	var logSearch = document.getElementById('rdp-log-search');
-	var logCountAll = document.getElementById('rdp-log-count-all');
-	var logCountSuccess = document.getElementById('rdp-log-count-success');
-	var logCountWarning = document.getElementById('rdp-log-count-warning');
-	var logCountError = document.getElementById('rdp-log-count-error');
-	var tabActivityCount = document.getElementById('rdp-tab-activity-count');
-	var clearLogBtn = document.getElementById('rdp-clear-log-btn');
+	var heroPill = document.getElementById('rpub-hero-status-pill');
+	var kpiPostType = document.getElementById('rpub-kpi-post-type');
+	var kpiMode = document.getElementById('rpub-kpi-mode');
+	var kpiMaxMb = document.getElementById('rpub-kpi-max-mb');
+	var keyPanel = document.getElementById('rpub-key-panel');
+	var logBody = document.getElementById('rpub-log-tbody');
+	var logEmpty = document.getElementById('rpub-log-empty');
+	var logFilterEmpty = document.getElementById('rpub-log-filter-empty');
+	var logTableWrap = document.getElementById('rpub-log-table-wrap');
+	var logToolbar = document.getElementById('rpub-activity-toolbar');
+	var logSearch = document.getElementById('rpub-log-search');
+	var logCountAll = document.getElementById('rpub-log-count-all');
+	var logCountSuccess = document.getElementById('rpub-log-count-success');
+	var logCountWarning = document.getElementById('rpub-log-count-warning');
+	var logCountError = document.getElementById('rpub-log-count-error');
+	var tabActivityCount = document.getElementById('rpub-tab-activity-count');
+	var clearLogBtn = document.getElementById('rpub-clear-log-btn');
 	var activeLogFilter = 'all';
 
 	function hasSwal() {
@@ -202,7 +206,7 @@
 				title: i18n.errorTitle || 'Error',
 				text: message || i18n.requestFailed || 'Something went wrong.',
 				confirmButtonColor: '#4f46e5',
-				customClass: { popup: 'rdp-swal-popup' }
+				customClass: { popup: 'rpub-swal-popup' }
 			});
 		} else {
 			window.alert(message || i18n.requestFailed || 'Something went wrong.');
@@ -238,7 +242,7 @@
 	function postAjax(action, extraParams) {
 		var body = new URLSearchParams();
 		body.append('action', action);
-		body.append('nonce', rdpAdmin.nonce);
+		body.append('nonce', rpubAdmin.nonce);
 		if (extraParams) {
 			Object.keys(extraParams).forEach(function (key) {
 				var value = extraParams[key];
@@ -251,7 +255,7 @@
 				}
 			});
 		}
-		return fetch(rdpAdmin.ajaxUrl, {
+		return fetch(rpubAdmin.ajaxUrl, {
 			method: 'POST',
 			credentials: 'same-origin',
 			headers: {
@@ -399,7 +403,7 @@
 			}
 		}
 		if (allowEditPubLabel) {
-			allowEditPubLabel.classList.toggle('rdp-is-disabled', !canEdit);
+			allowEditPubLabel.classList.toggle('rpub-is-disabled', !canEdit);
 		}
 		if (editPublishedWarn) {
 			editPublishedWarn.hidden = !(canEdit && allowEditPubInput && allowEditPubInput.checked);
@@ -529,23 +533,23 @@
 		taxonomyBox.textContent = '';
 		if (!slugs.length) {
 			var emptyP = document.createElement('p');
-			emptyP.className = 'rdp-taxonomy-empty';
+			emptyP.className = 'rpub-taxonomy-empty';
 			emptyP.textContent = i18n.noCustomTaxonomies || 'No additional taxonomies are registered for the selected post type(s) on this site.';
 			taxonomyBox.appendChild(emptyP);
 			return;
 		}
 
 		var listWrap = document.createElement('div');
-		listWrap.className = 'rdp-taxonomy-list rdp-taxonomy-list--grid';
+		listWrap.className = 'rpub-taxonomy-list rpub-taxonomy-list--grid';
 
 		slugs.forEach(function (slug) {
 			var tax = merged[slug];
 			var labelText = String(tax.label || slug);
 			var termCount = typeof tax.term_count === 'number' ? tax.term_count : parseInt(tax.term_count, 10) || 0;
-			var inputId = 'rdp-tax-' + slug.replace(/[^a-zA-Z0-9_-]/g, '');
+			var inputId = 'rpub-tax-' + slug.replace(/[^a-zA-Z0-9_-]/g, '');
 
 			var item = document.createElement('label');
-			item.className = 'rdp-taxonomy-item';
+			item.className = 'rpub-taxonomy-item';
 			item.htmlFor = inputId;
 
 			var checkbox = document.createElement('input');
@@ -556,14 +560,14 @@
 			checkbox.checked = checked.indexOf(slug) !== -1;
 
 			var metaWrap = document.createElement('span');
-			metaWrap.className = 'rdp-taxonomy-meta';
+			metaWrap.className = 'rpub-taxonomy-meta';
 
 			var nameEl = document.createElement('span');
-			nameEl.className = 'rdp-taxonomy-name';
+			nameEl.className = 'rpub-taxonomy-name';
 			nameEl.textContent = labelText;
 
 			var subEl = document.createElement('span');
-			subEl.className = 'rdp-taxonomy-sub';
+			subEl.className = 'rpub-taxonomy-sub';
 
 			var codeSlug = document.createElement('code');
 			codeSlug.textContent = slug;
@@ -640,6 +644,24 @@
 		rawHtmlWarn.hidden = !allowRawHtmlInput.checked;
 	}
 
+	function syncManagedTaxVisibility() {
+		if (!managedTaxWrap || !allowTaxonomyManagementInput) {
+			return;
+		}
+		managedTaxWrap.hidden = !allowTaxonomyManagementInput.checked;
+	}
+
+	function getCheckedManagedTaxonomySlugs() {
+		var selected = [];
+		if (!form) {
+			return selected;
+		}
+		form.querySelectorAll('input[name="allowed_managed_taxonomies[]"]:checked').forEach(function (input) {
+			selected.push(input.value);
+		});
+		return selected;
+	}
+
 	function syncHourlyLimitWarning() {
 		if (!hourlyLimitWarn || !hourlyLimitInput) {
 			return;
@@ -680,7 +702,7 @@
 			rateUsageRow.hidden = !state.hasKey;
 			if (typeof data.hourly_limit === 'number' && typeof data.rate_limit_used === 'number') {
 				var reached = data.rate_limit_used >= data.hourly_limit;
-				rateUsageRow.classList.toggle('rdp-usage-bar--reached', reached);
+				rateUsageRow.classList.toggle('rpub-usage-bar--reached', reached);
 				if (rateUsageText) {
 					var mins = typeof data.reset_in_minutes === 'number' ? data.reset_in_minutes : 60;
 					rateUsageText.textContent = formatRateUsage(data.rate_limit_used, data.hourly_limit, mins, reached);
@@ -733,8 +755,8 @@
 		}
 		var isActive = Boolean(data.enabled && data.has_key);
 		if (heroPill) {
-			heroPill.classList.toggle('rdp-status-pill--active', isActive);
-			heroPill.classList.toggle('rdp-status-pill--inactive', !isActive);
+			heroPill.classList.toggle('rpub-status-pill--active', isActive);
+			heroPill.classList.toggle('rpub-status-pill--inactive', !isActive);
 			heroPill.textContent = isActive ? (i18n.statusActive || 'API Active') : (i18n.statusInactive || 'API Inactive');
 		}
 		if (enabledInput && typeof data.enabled === 'boolean') {
@@ -826,6 +848,21 @@
 		if (allowPageTemplateInput && typeof data.allow_page_template === 'boolean') {
 			allowPageTemplateInput.checked = data.allow_page_template;
 		}
+		if (allowMenuManagementInput && typeof data.allow_menu_management === 'boolean') {
+			allowMenuManagementInput.checked = data.allow_menu_management;
+		}
+		if (allowTaxonomyManagementInput && typeof data.allow_taxonomy_management === 'boolean') {
+			allowTaxonomyManagementInput.checked = data.allow_taxonomy_management;
+		}
+		if (form && Array.isArray(data.allowed_managed_taxonomies)) {
+			form.querySelectorAll('input[name="allowed_managed_taxonomies[]"]').forEach(function (input) {
+				input.checked = data.allowed_managed_taxonomies.indexOf(input.value) !== -1;
+			});
+		}
+		if (allowElementorDiscoveryInput && typeof data.allow_elementor_discovery === 'boolean') {
+			allowElementorDiscoveryInput.checked = data.allow_elementor_discovery;
+		}
+		syncManagedTaxVisibility();
 		if (allowRawHtmlInput && typeof data.allow_raw_html === 'boolean') {
 			allowRawHtmlInput.checked = data.allow_raw_html;
 		}
@@ -842,7 +879,7 @@
 		state.hasKey = Boolean(data.has_key);
 		updateRateLimitUi(data);
 		if (generateBtn) {
-			var label = generateBtn.querySelector('.rdp-btn-label');
+			var label = generateBtn.querySelector('.rpub-btn-label');
 			if (label) {
 				label.textContent = state.hasKey
 					? (i18n.rotateKeyLabel || 'Rotate API key')
@@ -853,42 +890,42 @@
 			revokeBtn.hidden = !state.hasKey;
 		}
 		if (keyPanel) {
-			keyPanel.classList.toggle('rdp-key-panel--active', state.hasKey);
+			keyPanel.classList.toggle('rpub-key-panel--active', state.hasKey);
 			keyPanel.textContent = '';
 
 			if (state.hasKey) {
 				var top = document.createElement('div');
-				top.className = 'rdp-key-panel-top';
+				top.className = 'rpub-key-panel-top';
 
 				var badge = document.createElement('span');
-				badge.className = 'rdp-badge rdp-badge--success';
+				badge.className = 'rpub-badge rpub-badge--success';
 				badge.textContent = i18n.activeKeyBadge || 'Active Key';
 
 				var prefix = document.createElement('code');
-				prefix.className = 'rdp-key-prefix';
+				prefix.className = 'rpub-key-prefix';
 				prefix.textContent = (data.key_prefix || '') + '…';
 
 				top.appendChild(badge);
 				top.appendChild(prefix);
 
 				var meta = document.createElement('p');
-				meta.className = 'rdp-key-meta';
+				meta.className = 'rpub-key-meta';
 				meta.textContent = (i18n.createdPrefix || 'Created:') + ' ' + (data.key_created || '') + ' · ' + (i18n.hashedNote || 'SHA-256 hashed');
 
 				keyPanel.appendChild(top);
 				keyPanel.appendChild(meta);
 			} else {
 				var emptyTop = document.createElement('div');
-				emptyTop.className = 'rdp-key-panel-top';
+				emptyTop.className = 'rpub-key-panel-top';
 
 				var emptyBadge = document.createElement('span');
-				emptyBadge.className = 'rdp-badge rdp-badge--muted';
+				emptyBadge.className = 'rpub-badge rpub-badge--muted';
 				emptyBadge.textContent = i18n.noKeyBadge || 'No Key';
 
 				emptyTop.appendChild(emptyBadge);
 
 				var emptyDesc = document.createElement('p');
-				emptyDesc.className = 'rdp-key-meta';
+				emptyDesc.className = 'rpub-key-meta';
 				emptyDesc.textContent = i18n.noKeyText || 'No API key generated yet. Click Generate API key below to create one.';
 
 				keyPanel.appendChild(emptyTop);
@@ -903,12 +940,12 @@
 
 	function badgeClassForResult(result) {
 		if (result === 'success') {
-			return 'rdp-badge rdp-badge--success';
+			return 'rpub-badge rpub-badge--success';
 		}
 		if (result === 'invalid_key') {
-			return 'rdp-badge rdp-badge--danger';
+			return 'rpub-badge rpub-badge--danger';
 		}
-		return 'rdp-badge rdp-badge--warn';
+		return 'rpub-badge rpub-badge--warn';
 	}
 
 	function resultGroupFor(result) {
@@ -1035,7 +1072,7 @@
 			tr.dataset.search = (actVal + ' ' + resVal + ' ' + slugVal + ' ' + objVal).toLowerCase();
 
 			var tdTime = document.createElement('td');
-			tdTime.className = 'rdp-mono';
+			tdTime.className = 'rpub-mono';
 			tdTime.textContent = entry.time || '';
 
 			var tdAction = document.createElement('td');
@@ -1048,11 +1085,11 @@
 			tdResult.appendChild(span);
 
 			var tdObj = document.createElement('td');
-			tdObj.className = 'rdp-mono';
+			tdObj.className = 'rpub-mono';
 			tdObj.textContent = objVal || '—';
 
 			var tdSlug = document.createElement('td');
-			tdSlug.className = 'rdp-mono';
+			tdSlug.className = 'rpub-mono';
 			tdSlug.textContent = slugVal || '—';
 
 			tr.appendChild(tdTime);
@@ -1074,28 +1111,28 @@
 		var wrapper = document.createElement('div');
 
 		var notice = document.createElement('p');
-		notice.className = 'rdp-swal-key-notice';
+		notice.className = 'rpub-swal-key-notice';
 		notice.textContent = i18n.keyModalNotice || 'Copy this API key now and paste it into the secure connect page. It will never be shown again, and only a SHA-256 hash is stored.';
 
 		var box = document.createElement('div');
-		box.className = 'rdp-swal-key-box';
+		box.className = 'rpub-swal-key-box';
 
 		var input = document.createElement('input');
 		input.type = 'text';
 		input.readOnly = true;
 		input.value = key;
-		input.className = 'rdp-swal-key-input';
+		input.className = 'rpub-swal-key-input';
 		input.addEventListener('click', function () {
 			input.select();
 		});
 
 		var copyBtn = document.createElement('button');
 		copyBtn.type = 'button';
-		copyBtn.className = 'rdp-swal-copy-btn';
+		copyBtn.className = 'rpub-swal-copy-btn';
 		copyBtn.textContent = i18n.copyKey || 'Copy Key';
 		copyBtn.addEventListener('click', function () {
 			copyText(key).then(function () {
-				copyBtn.classList.add('rdp-swal-copy-btn--copied');
+				copyBtn.classList.add('rpub-swal-copy-btn--copied');
 				copyBtn.textContent = i18n.copied || 'Copied!';
 				input.select();
 			}).catch(function () {
@@ -1107,7 +1144,7 @@
 		box.appendChild(copyBtn);
 
 		var meta = document.createElement('div');
-		meta.className = 'rdp-swal-meta';
+		meta.className = 'rpub-swal-meta';
 		meta.appendChild(document.createTextNode((i18n.apiBaseLabel || 'API Base:') + ' '));
 		var code = document.createElement('code');
 		code.textContent = apiBase || '';
@@ -1126,7 +1163,7 @@
 			allowEscapeKey: false,
 			confirmButtonText: i18n.keyModalConfirm || "I've copied and saved it",
 			confirmButtonColor: '#4f46e5',
-			customClass: { popup: 'rdp-swal-popup' },
+			customClass: { popup: 'rpub-swal-popup' },
 			didOpen: function () {
 				input.focus();
 				input.select();
@@ -1149,7 +1186,7 @@
 
 	function createSummaryPill(text, cls, isDefault) {
 		var pill = document.createElement('span');
-		pill.className = 'rdp-summary-pill' + (cls ? ' ' + cls : '');
+		pill.className = 'rpub-summary-pill' + (cls ? ' ' + cls : '');
 		pill.appendChild(document.createTextNode(text));
 		if (isDefault) {
 			pill.appendChild(document.createTextNode(' '));
@@ -1174,7 +1211,7 @@
 					var meta = postTypesMeta && postTypesMeta[slug] ? postTypesMeta[slug] : null;
 					var label = meta && meta.label ? meta.label : slug;
 					var isDef = slug === defType;
-					summaryPostTypes.appendChild(createSummaryPill(label, isDef ? 'rdp-summary-pill--default' : '', isDef));
+					summaryPostTypes.appendChild(createSummaryPill(label, isDef ? 'rpub-summary-pill--default' : '', isDef));
 				});
 			}
 		}
@@ -1188,7 +1225,7 @@
 			} else {
 				statuses.forEach(function (slug) {
 					var isDef = slug === defStatus;
-					var cls = slug === 'publish' ? 'rdp-summary-pill--warn' : (isDef ? 'rdp-summary-pill--default' : '');
+					var cls = slug === 'publish' ? 'rpub-summary-pill--warn' : (isDef ? 'rpub-summary-pill--default' : '');
 					summaryStatuses.appendChild(createSummaryPill(statusLabelFor(slug), cls, isDef));
 				});
 			}
@@ -1200,13 +1237,13 @@
 			var canEdit = allowEditInput ? allowEditInput.checked : true;
 			var canEditPub = canEdit && allowEditPubInput && allowEditPubInput.checked;
 			if (canCreate) {
-				summaryPerms.appendChild(createSummaryPill(i18n.permCreate || 'Create', 'rdp-summary-pill--ok', false));
+				summaryPerms.appendChild(createSummaryPill(i18n.permCreate || 'Create', 'rpub-summary-pill--ok', false));
 			}
 			if (canEdit) {
-				summaryPerms.appendChild(createSummaryPill(i18n.permEdit || 'Edit', 'rdp-summary-pill--ok', false));
+				summaryPerms.appendChild(createSummaryPill(i18n.permEdit || 'Edit', 'rpub-summary-pill--ok', false));
 			}
 			if (canEditPub) {
-				summaryPerms.appendChild(createSummaryPill(i18n.permEditPublished || 'Edit Live', 'rdp-summary-pill--warn', false));
+				summaryPerms.appendChild(createSummaryPill(i18n.permEditPublished || 'Edit Live', 'rpub-summary-pill--warn', false));
 			}
 			if (!canCreate && !canEdit) {
 				summaryPerms.appendChild(createSummaryPill(i18n.permNone || 'None', '', false));
@@ -1219,7 +1256,7 @@
 			return;
 		}
 		var q = postTypeSearch.value.trim().toLowerCase();
-		var items = postTypeBox.querySelectorAll('.rdp-taxonomy-item');
+		var items = postTypeBox.querySelectorAll('.rpub-taxonomy-item');
 		var visible = 0;
 		items.forEach(function (item) {
 			var hay = (item.dataset.search || item.textContent || '').toLowerCase();
@@ -1258,7 +1295,7 @@
 	if (postTypeSelectAllBtn && postTypeBox) {
 		postTypeSelectAllBtn.addEventListener('click', function () {
 			postTypeBox.querySelectorAll('input[name="allowed_post_types[]"]').forEach(function (input) {
-				if (!input.closest('.rdp-taxonomy-item') || !input.closest('.rdp-taxonomy-item').hidden) {
+				if (!input.closest('.rpub-taxonomy-item') || !input.closest('.rpub-taxonomy-item').hidden) {
 					input.checked = true;
 				}
 			});
@@ -1352,6 +1389,11 @@
 		syncRawHtmlWarning();
 	}
 
+	if (allowTaxonomyManagementInput) {
+		allowTaxonomyManagementInput.addEventListener('change', syncManagedTaxVisibility);
+		syncManagedTaxVisibility();
+	}
+
 	if (hourlyLimitInput) {
 		hourlyLimitInput.addEventListener('input', syncHourlyLimitWarning);
 		hourlyLimitInput.addEventListener('change', syncHourlyLimitWarning);
@@ -1441,11 +1483,15 @@
 				auto_create_terms: autoCreateTermsInput && autoCreateTermsInput.checked ? '1' : '0',
 				relax_featured_filename: relaxFeaturedFilenameInput && relaxFeaturedFilenameInput.checked ? '1' : '0',
 				allow_page_template: allowPageTemplateInput && allowPageTemplateInput.checked ? '1' : '0',
+				allow_menu_management: allowMenuManagementInput && allowMenuManagementInput.checked ? '1' : '0',
+				allow_taxonomy_management: allowTaxonomyManagementInput && allowTaxonomyManagementInput.checked ? '1' : '0',
+				'allowed_managed_taxonomies[]': getCheckedManagedTaxonomySlugs(),
+				allow_elementor_discovery: allowElementorDiscoveryInput && allowElementorDiscoveryInput.checked ? '1' : '0',
 				allow_raw_html: allowRawHtmlInput && allowRawHtmlInput.checked ? '1' : '0'
 			};
 			setBtnLoading(saveBtn, true, i18n.saving || 'Saving...');
 
-			postAjax('rdp_save_settings', payload).then(function (data) {
+			postAjax('rpub_save_settings', payload).then(function (data) {
 				updateHeroAndKeyUi(data);
 				var rejected = Array.isArray(data.rejected_meta_keys) ? data.rejected_meta_keys : [];
 				syncRejectedMetaWarning(rejected);
@@ -1471,7 +1517,7 @@
 		}
 
 		var desc = document.createElement('p');
-		desc.className = 'rdp-swal-confirm-text';
+		desc.className = 'rpub-swal-confirm-text';
 		desc.textContent = opts.text;
 
 		Swal.fire({
@@ -1490,12 +1536,12 @@
 			allowEscapeKey: function () {
 				return !Swal.isLoading();
 			},
-			customClass: { popup: 'rdp-swal-popup' },
+			customClass: { popup: 'rpub-swal-popup' },
 			preConfirm: function () {
-				desc.className = 'rdp-swal-progress-text';
+				desc.className = 'rpub-swal-progress-text';
 				desc.textContent = opts.progressText;
 				return opts.run().catch(function (err) {
-					desc.className = 'rdp-swal-confirm-text';
+					desc.className = 'rpub-swal-confirm-text';
 					desc.textContent = opts.text;
 					Swal.showValidationMessage(err.message || i18n.requestFailed || 'Something went wrong.');
 					return false;
@@ -1520,7 +1566,7 @@
 			confirmButtonColor: '#4f46e5',
 			timer: 2600,
 			timerProgressBar: true,
-			customClass: { popup: 'rdp-swal-popup' }
+			customClass: { popup: 'rpub-swal-popup' }
 		});
 	}
 
@@ -1533,7 +1579,7 @@
 			params['allowed_post_types[]'] = checkedTypes;
 			params.post_type = postTypeSelect && postTypeSelect.value ? postTypeSelect.value : checkedTypes[0];
 		}
-		return postAjax('rdp_generate_key', params).then(function (data) {
+		return postAjax('rpub_generate_key', params).then(function (data) {
 			updateHeroAndKeyUi(data);
 			return data;
 		});
@@ -1545,7 +1591,7 @@
 
 		if (hasSwal()) {
 			var status = document.createElement('p');
-			status.className = 'rdp-swal-progress-text';
+			status.className = 'rpub-swal-progress-text';
 			status.textContent = i18n.generatingKeyText || 'Creating a new 192-bit API key and storing its SHA-256 hash...';
 
 			Swal.fire({
@@ -1554,7 +1600,7 @@
 				allowOutsideClick: false,
 				allowEscapeKey: false,
 				showConfirmButton: false,
-				customClass: { popup: 'rdp-swal-popup' },
+				customClass: { popup: 'rpub-swal-popup' },
 				didOpen: function () {
 					Swal.showLoading();
 				}
@@ -1592,7 +1638,7 @@
 	}
 
 	function requestRevokeKey() {
-		return postAjax('rdp_revoke_key', {}).then(function (data) {
+		return postAjax('rpub_revoke_key', {}).then(function (data) {
 			updateHeroAndKeyUi(data);
 			return data;
 		});
@@ -1632,7 +1678,7 @@
 	}
 
 	function requestClearLog() {
-		return postAjax('rdp_clear_log', {}).then(function (data) {
+		return postAjax('rpub_clear_log', {}).then(function (data) {
 			renderLogRows([]);
 			return data;
 		});
@@ -1652,11 +1698,11 @@
 	}
 
 	if (logToolbar) {
-		logToolbar.querySelectorAll('.rdp-filter-pill').forEach(function (btn) {
+		logToolbar.querySelectorAll('.rpub-filter-pill').forEach(function (btn) {
 			btn.addEventListener('click', function () {
 				activeLogFilter = btn.dataset.filter || 'all';
-				logToolbar.querySelectorAll('.rdp-filter-pill').forEach(function (other) {
-					other.classList.toggle('rdp-filter-pill--active', other === btn);
+				logToolbar.querySelectorAll('.rpub-filter-pill').forEach(function (other) {
+					other.classList.toggle('rpub-filter-pill--active', other === btn);
 				});
 				applyLogFilters();
 			});
@@ -1688,7 +1734,7 @@
 	}
 
 	function requestResetRateLimit() {
-		return postAjax('rdp_reset_rate_limit', {}).then(function (data) {
+		return postAjax('rpub_reset_rate_limit', {}).then(function (data) {
 			updateHeroAndKeyUi(data);
 			return data;
 		});

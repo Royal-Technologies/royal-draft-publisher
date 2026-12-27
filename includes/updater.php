@@ -1,15 +1,15 @@
 <?php
 /**
- * Royal Draft Publisher Plugin Updater
+ * Royal Publisher Plugin Updater
  *
  * Checks for updates from the public GitHub repository manifest and GitHub Releases.
  *
- * @package Royal_Draft_Publisher
+ * @package Royal_Publisher
  */
 
 defined( 'ABSPATH' ) || exit;
 
-class Royal_Draft_Publisher_Updater {
+class Royal_Publisher_Updater {
 
 	/**
 	 * Full path to the main plugin file.
@@ -19,14 +19,14 @@ class Royal_Draft_Publisher_Updater {
 	private $plugin_file;
 
 	/**
-	 * Plugin basename (e.g. 'royal-draft-publisher/royal-draft-publisher.php').
+	 * Plugin basename (e.g. 'royal-publisher/royal-publisher.php').
 	 *
 	 * @var string
 	 */
 	private $plugin_slug;
 
 	/**
-	 * URL to the remote royal-draft-publisher.json metadata file.
+	 * URL to the remote royal-publisher.json metadata file.
 	 *
 	 * @var string
 	 */
@@ -37,7 +37,7 @@ class Royal_Draft_Publisher_Updater {
 	 *
 	 * @var string
 	 */
-	private $cache_key = 'royal_draft_publisher_update_info_cache';
+	private $cache_key = 'royal_publisher_update_info_cache';
 
 	/**
 	 * Constructor.
@@ -63,8 +63,8 @@ class Royal_Draft_Publisher_Updater {
 	 * @return string
 	 */
 	private function get_current_version() {
-		if ( defined( 'RDP_VERSION' ) && '' !== (string) RDP_VERSION ) {
-			return (string) RDP_VERSION;
+		if ( defined( 'RPUB_VERSION' ) && '' !== (string) RPUB_VERSION ) {
+			return (string) RPUB_VERSION;
 		}
 
 		if ( ! function_exists( 'get_plugin_data' ) ) {
@@ -89,7 +89,7 @@ class Royal_Draft_Publisher_Updater {
 		$update_data = $force_refresh ? false : get_site_transient( $this->cache_key );
 
 		if ( false === $update_data ) {
-			$request_url = add_query_arg( 'rdp_check', time(), $this->update_json_url );
+			$request_url = add_query_arg( 'rpub_check', time(), $this->update_json_url );
 			$response    = wp_remote_get(
 				$request_url,
 				array(
@@ -134,7 +134,7 @@ class Royal_Draft_Publisher_Updater {
 
 		$current_version = $this->get_current_version();
 		$slug            = basename( $this->plugin_slug, '.php' );
-		$homepage        = ! empty( $update_data->homepage ) ? $update_data->homepage : 'https://github.com/Royal-Technologies/royal-draft-publisher';
+		$homepage        = ! empty( $update_data->homepage ) ? $update_data->homepage : 'https://github.com/Royal-Technologies/royal-publisher';
 		$icons           = ! empty( $update_data->icons ) ? (array) $update_data->icons : array();
 		$banners         = ! empty( $update_data->banners ) ? (array) $update_data->banners : array();
 
@@ -216,7 +216,7 @@ class Royal_Draft_Publisher_Updater {
 					'plugin'        => $this->plugin_slug,
 					'new_version'   => $current_version,
 					'package'       => '',
-					'url'           => 'https://github.com/Royal-Technologies/royal-draft-publisher',
+					'url'           => 'https://github.com/Royal-Technologies/royal-publisher',
 					'banners_rtl'   => array(),
 					'compatibility' => new stdClass(),
 				);
@@ -255,11 +255,11 @@ class Royal_Draft_Publisher_Updater {
 		$author_uri  = ! empty( $plugin_data['AuthorURI'] ) ? $plugin_data['AuthorURI'] : 'https://www.royaltechbd.com/';
 
 		return (object) array(
-			'name'          => ! empty( $plugin_data['Name'] ) ? $plugin_data['Name'] : 'Royal Draft Publisher',
+			'name'          => ! empty( $plugin_data['Name'] ) ? $plugin_data['Name'] : 'Royal Publisher',
 			'slug'          => $slug,
 			'version'       => $update_data->version,
 			'author'        => sprintf( '<a href="%s">%s</a>', esc_url( $author_uri ), esc_html( $author_name ) ),
-			'homepage'      => ! empty( $update_data->homepage ) ? $update_data->homepage : 'https://github.com/Royal-Technologies/royal-draft-publisher',
+			'homepage'      => ! empty( $update_data->homepage ) ? $update_data->homepage : 'https://github.com/Royal-Technologies/royal-publisher',
 			'download_link' => isset( $update_data->download_url ) ? $update_data->download_url : '',
 			'requires'      => isset( $update_data->requires ) ? $update_data->requires : '6.0',
 			'tested'        => isset( $update_data->tested ) ? $update_data->tested : '7.1',

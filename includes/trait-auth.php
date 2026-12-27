@@ -2,12 +2,12 @@
 /**
  * API key authentication, memoization, and rate limiting.
  *
- * @package RoyalDraftPublisher
+ * @package RoyalPublisher
  */
 
 defined( 'ABSPATH' ) || exit;
 
-trait Royal_Draft_Publisher_Auth {
+trait Royal_Publisher_Auth {
 
 	/* ---------------------------------------------------------------------
 	 * Authentication and rate limiting
@@ -18,7 +18,7 @@ trait Royal_Draft_Publisher_Auth {
 	}
 
 	private static function fail_key() {
-		return 'rdp_fail_' . md5( self::client_ip() );
+		return 'rpub_fail_' . md5( self::client_ip() );
 	}
 
 	private static function str_param( $request, $key ) {
@@ -32,7 +32,7 @@ trait Royal_Draft_Publisher_Auth {
 	}
 
 	private static function presented_key( $request ) {
-		$header = $request->get_header( 'x-rdp-api-key' );
+		$header = $request->get_header( 'x-rpub-api-key' );
 		if ( is_string( $header ) && '' !== trim( $header ) ) {
 			return trim( $header );
 		}
@@ -67,6 +67,10 @@ trait Royal_Draft_Publisher_Auth {
 			. ( ! empty( $settings['allow_raw_html'] ) ? '1' : '0' )
 			. ( ! empty( $settings['relax_featured_filename'] ) ? '1' : '0' )
 			. ( ! empty( $settings['allow_page_template'] ) ? '1' : '0' )
+			. ( ! empty( $settings['allow_menu_management'] ) ? '1' : '0' )
+			. ( ! empty( $settings['allow_taxonomy_management'] ) ? '1' : '0' )
+			. ( ! empty( $settings['allow_elementor_discovery'] ) ? '1' : '0' )
+			. '|' . implode( ',', self::saved_allowed_managed_taxonomies( isset( $settings['allowed_managed_taxonomies'] ) ? $settings['allowed_managed_taxonomies'] : array() ) )
 			. '|' . hash( 'sha256', $key );
 
 		if ( $req_id && isset( self::$auth_cache[ $req_id ] ) ) {
@@ -95,32 +99,32 @@ trait Royal_Draft_Publisher_Auth {
 
 	private static function evaluate_auth( $settings, $key ) {
 		if ( ! is_ssl() ) {
-			return new WP_Error( 'rdp_https_required', __( 'HTTPS is required for API access.', 'royal-draft-publisher' ), array( 'status' => 403 ) );
+			return new WP_Error( 'rpub_https_required', __( 'HTTPS is required for API access.', 'royal-publisher' ), array( 'status' => 403 ) );
 		}
 		if ( empty( $settings['enabled'] ) || empty( $settings['key_hash'] ) ) {
-			return new WP_Error( 'rdp_disabled', __( 'API access is disabled or no key exists.', 'royal-draft-publisher' ), array( 'status' => 403 ) );
+			return new WP_Error( 'rpub_disabled', __( 'API access is disabled or no key exists.', 'royal-publisher' ), array( 'status' => 403 ) );
 		}
 
 		$failures = (int) get_transient( self::fail_key() );
 		if ( $failures >= 20 ) {
-			return new WP_Error( 'rdp_rate_limited', __( 'Too many failed attempts. Try again later.', 'royal-draft-publisher' ), array( 'status' => 429 ) );
+			return new WP_Error( 'rpub_rate_limited', __( 'Too many failed attempts. Try again later.', 'royal-publisher' ), array( 'status' => 429 ) );
 		}
 
 		if ( '' === $key || ! hash_equals( (string) $settings['key_hash'], hash( 'sha256', $key ) ) ) {
 			set_transient( self::fail_key(), $failures + 1, 15 * MINUTE_IN_SECONDS );
 			// Log at most one auth failure per IP every five minutes to avoid log flooding.
-			$log_key = 'rdp_fail_logged_' . md5( self::client_ip() );
+			$log_key = 'rpub_fail_logged_' . md5( self::client_ip() );
 			if ( false === get_transient( $log_key ) ) {
 				set_transient( $log_key, 1, 5 * MINUTE_IN_SECONDS );
 				self::log( 'auth', 'invalid_key', 0, '' );
 			}
-			return new WP_Error( 'rdp_invalid_key', __( 'Invalid API key.', 'royal-draft-publisher' ), array( 'status' => 401 ) );
+			return new WP_Error( 'rpub_invalid_key', __( 'Invalid API key.', 'royal-publisher' ), array( 'status' => 401 ) );
 		}
 
 		$post_type       = self::default_post_type( $settings );
 		$require_publish = self::requires_publish_capability( $settings );
 		if ( ! self::valid_author( (int) $settings['author_id'], $require_publish, $post_type ) ) {
-			return new WP_Error( 'rdp_invalid_author', __( 'The configured post author does not have the required capabilities for the active post type and permissions.', 'royal-draft-publisher' ), array( 'status' => 403 ) );
+			return new WP_Error( 'rpub_invalid_author', __( 'The configured post author does not have the required capabilities for the active post type and permissions.', 'royal-publisher' ), array( 'status' => 403 ) );
 		}
 
 		// Overall request budget for this key per UTC hour bucket.
@@ -129,8 +133,8 @@ trait Royal_Draft_Publisher_Auth {
 		$used         = (int) get_transient( $budget_key );
 		if ( $used >= $hourly_limit ) {
 			return new WP_Error(
-				'rdp_rate_limited',
-				__( 'Hourly API request limit reached.', 'royal-draft-publisher' ),
+				'rpub_rate_limited',
+				__( 'Hourly API request limit reached.', 'royal-publisher' ),
 				array(
 					'status'              => 429,
 					'rate_limit_per_hour' => $hourly_limit,

@@ -2,12 +2,12 @@
 /**
  * Content sanitization, taxonomies, SEO, meta whitelist, and schedule helpers.
  *
- * @package RoyalDraftPublisher
+ * @package RoyalPublisher
  */
 
 defined( 'ABSPATH' ) || exit;
 
-trait Royal_Draft_Publisher_Content {
+trait Royal_Publisher_Content {
 
 	/* ---------------------------------------------------------------------
 	 * Posts
@@ -87,7 +87,7 @@ trait Royal_Draft_Publisher_Content {
 			$settings = self::settings();
 		}
 		if ( ! is_array( $slugs ) || empty( $slugs ) ) {
-			return self::error( 'rdp_no_category', __( 'At least one existing category slug is required.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_no_category', __( 'At least one existing category slug is required.', 'royal-publisher' ), 422 );
 		}
 		$auto_create = ! empty( $settings['auto_create_terms'] );
 		$ids         = array();
@@ -111,8 +111,8 @@ trait Royal_Draft_Publisher_Content {
 		}
 		if ( $missing ) {
 			return self::error(
-				'rdp_category_not_found',
-				__( 'These categories do not exist on the site. Create them in WordPress first.', 'royal-draft-publisher' ),
+				'rpub_category_not_found',
+				__( 'These categories do not exist on the site. Create them in WordPress first.', 'royal-publisher' ),
 				422,
 				array( 'missing_categories' => $missing )
 			);
@@ -223,10 +223,10 @@ trait Royal_Draft_Publisher_Content {
 		}
 		if ( ! taxonomy_exists( $taxonomy ) || ! is_object_in_taxonomy( $post_type, $taxonomy ) ) {
 			return self::error(
-				'rdp_taxonomy_not_found',
+				'rpub_taxonomy_not_found',
 				sprintf(
 					/* translators: 1: taxonomy slug, 2: post type slug. */
-					__( 'The "%1$s" taxonomy is not currently registered for the "%2$s" post type on this site.', 'royal-draft-publisher' ),
+					__( 'The "%1$s" taxonomy is not currently registered for the "%2$s" post type on this site.', 'royal-publisher' ),
 					$taxonomy,
 					$post_type
 				),
@@ -239,10 +239,10 @@ trait Royal_Draft_Publisher_Content {
 		}
 		if ( ! is_array( $slugs ) ) {
 			return self::error(
-				'rdp_invalid_taxonomy_slugs',
+				'rpub_invalid_taxonomy_slugs',
 				sprintf(
 					/* translators: %s: taxonomy slug. */
-					__( 'Slugs for taxonomy "%s" must be provided as an array.', 'royal-draft-publisher' ),
+					__( 'Slugs for taxonomy "%s" must be provided as an array.', 'royal-publisher' ),
 					$taxonomy
 				),
 				422,
@@ -274,10 +274,10 @@ trait Royal_Draft_Publisher_Content {
 		}
 		if ( $missing ) {
 			return self::error(
-				'rdp_term_not_found',
+				'rpub_term_not_found',
 				sprintf(
 					/* translators: %s: taxonomy slug. */
-					__( 'Some terms do not exist in the "%s" taxonomy. Create them in WordPress first.', 'royal-draft-publisher' ),
+					__( 'Some terms do not exist in the "%s" taxonomy. Create them in WordPress first.', 'royal-publisher' ),
 					$taxonomy
 				),
 				422,
@@ -293,10 +293,10 @@ trait Royal_Draft_Publisher_Content {
 	private static function taxonomy_access_error( $taxonomy, $saved_raw, $active ) {
 		if ( in_array( $taxonomy, $saved_raw, true ) ) {
 			return self::error(
-				'rdp_taxonomy_not_found',
+				'rpub_taxonomy_not_found',
 				sprintf(
 					/* translators: %s: taxonomy slug. */
-					__( 'The "%s" taxonomy is not currently registered for posts on this site.', 'royal-draft-publisher' ),
+					__( 'The "%s" taxonomy is not currently registered for posts on this site.', 'royal-publisher' ),
 					$taxonomy
 				),
 				422,
@@ -304,10 +304,10 @@ trait Royal_Draft_Publisher_Content {
 			);
 		}
 		return self::error(
-			'rdp_taxonomy_not_allowed',
+			'rpub_taxonomy_not_allowed',
 			sprintf(
 				/* translators: %s: taxonomy slug. */
-				__( 'Taxonomy "%s" is not enabled in plugin settings.', 'royal-draft-publisher' ),
+				__( 'Taxonomy "%s" is not enabled in plugin settings.', 'royal-publisher' ),
 				$taxonomy
 			),
 			422,
@@ -332,16 +332,16 @@ trait Royal_Draft_Publisher_Content {
 		if ( null !== $raw_map ) {
 			if ( ! is_array( $raw_map ) ) {
 				return self::error(
-					'rdp_invalid_taxonomies',
-					__( 'taxonomies must be an object mapping taxonomy slugs to arrays of term slugs.', 'royal-draft-publisher' ),
+					'rpub_invalid_taxonomies',
+					__( 'taxonomies must be an object mapping taxonomy slugs to arrays of term slugs.', 'royal-publisher' ),
 					422
 				);
 			}
 			foreach ( $raw_map as $raw_tax => $raw_slugs ) {
 				if ( ! is_string( $raw_tax ) ) {
 					return self::error(
-						'rdp_invalid_taxonomies',
-						__( 'taxonomies keys must be taxonomy slug strings.', 'royal-draft-publisher' ),
+						'rpub_invalid_taxonomies',
+						__( 'taxonomies keys must be taxonomy slug strings.', 'royal-publisher' ),
 						422
 					);
 				}
@@ -367,10 +367,10 @@ trait Royal_Draft_Publisher_Content {
 			}
 			if ( array_key_exists( $tax_slug, $requested ) ) {
 				return self::error(
-					'rdp_duplicate_taxonomy_param',
+					'rpub_duplicate_taxonomy_param',
 					sprintf(
 						/* translators: %s: taxonomy slug. */
-						__( 'Provide "%1$s" either inside "taxonomies" or via "%1$s_slugs", not both.', 'royal-draft-publisher' ),
+						__( 'Provide "%1$s" either inside "taxonomies" or via "%1$s_slugs", not both.', 'royal-publisher' ),
 						$tax_slug
 					),
 					422,
@@ -399,10 +399,10 @@ trait Royal_Draft_Publisher_Content {
 			$result = wp_set_post_terms( $post_id, $term_ids, $tax_slug, false );
 			if ( is_wp_error( $result ) ) {
 				return self::error(
-					'rdp_taxonomy_assign_failed',
+					'rpub_taxonomy_assign_failed',
 					sprintf(
 						/* translators: %s: taxonomy slug. */
-						__( 'Could not assign terms for the "%s" taxonomy.', 'royal-draft-publisher' ),
+						__( 'Could not assign terms for the "%s" taxonomy.', 'royal-publisher' ),
 						$tax_slug
 					),
 					500,
@@ -426,7 +426,7 @@ trait Royal_Draft_Publisher_Content {
 		}
 		$attachment = get_post( $media_id );
 		if ( ! $attachment || 'attachment' !== $attachment->post_type || 0 !== strpos( (string) $attachment->post_mime_type, 'image/' ) ) {
-			return self::error( 'rdp_invalid_featured_image', __( 'Featured media ID is not an image in the media library.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_featured_image', __( 'Featured media ID is not an image in the media library.', 'royal-publisher' ), 422 );
 		}
 		if ( ! empty( $settings['relax_featured_filename'] ) ) {
 			return true;
@@ -435,8 +435,8 @@ trait Royal_Draft_Publisher_Content {
 		$base = $file ? pathinfo( basename( $file ), PATHINFO_FILENAME ) : '';
 		if ( $base !== $slug ) {
 			return self::error(
-				'rdp_featured_filename_mismatch',
-				__( 'Featured image filename must be exactly the same as the post slug.', 'royal-draft-publisher' ),
+				'rpub_featured_filename_mismatch',
+				__( 'Featured image filename must be exactly the same as the post slug.', 'royal-publisher' ),
 				422,
 				array( 'expected_filename_base' => $slug, 'actual_filename' => $file ? basename( $file ) : '' )
 			);
@@ -464,7 +464,7 @@ trait Royal_Draft_Publisher_Content {
 			return array(
 				'plugin'  => $plugin,
 				'written' => array(),
-				'warning' => __( 'No supported SEO plugin was detected, so SEO fields were not saved.', 'royal-draft-publisher' ),
+				'warning' => __( 'No supported SEO plugin was detected, so SEO fields were not saved.', 'royal-publisher' ),
 			);
 		}
 		$map = ( 'rank-math' === $plugin )
@@ -527,9 +527,9 @@ trait Royal_Draft_Publisher_Content {
 			'_wp_desired_post_slug',
 			'_encloseme',
 			'_pingme',
-			'_rdp_client_request_id',
-			'_rdp_source',
-			'_rdp_purpose',
+			'_rpub_client_request_id',
+			'_rpub_source',
+			'_rpub_purpose',
 			'rank_math_title',
 			'rank_math_description',
 			'rank_math_focus_keyword',
@@ -537,7 +537,7 @@ trait Royal_Draft_Publisher_Content {
 			'_yoast_wpseo_metadesc',
 			'_yoast_wpseo_focuskw',
 		);
-		$filtered = apply_filters( 'rdp_blocked_meta_keys', $blocked );
+		$filtered = apply_filters( 'rpub_blocked_meta_keys', $blocked );
 		if ( ! is_array( $filtered ) ) {
 			return $blocked;
 		}
@@ -630,16 +630,16 @@ trait Royal_Draft_Publisher_Content {
 		}
 		if ( empty( $settings['allow_page_template'] ) ) {
 			return self::error(
-				'rdp_page_template_disabled',
-				__( 'Setting page_template via the API is disabled in plugin settings.', 'royal-draft-publisher' ),
+				'rpub_page_template_disabled',
+				__( 'Setting page_template via the API is disabled in plugin settings.', 'royal-publisher' ),
 				403
 			);
 		}
 		$allowed_templates = array_keys( self::available_page_templates( $post_type, $post ) );
 		if ( ! is_string( $raw ) ) {
 			return self::error(
-				'rdp_invalid_page_template',
-				__( 'page_template must be a valid template slug string registered for this post type.', 'royal-draft-publisher' ),
+				'rpub_invalid_page_template',
+				__( 'page_template must be a valid template slug string registered for this post type.', 'royal-publisher' ),
 				422,
 				array(
 					'post_type'              => $post_type,
@@ -653,10 +653,10 @@ trait Royal_Draft_Publisher_Content {
 		}
 		if ( false !== strpos( $value, "\0" ) || false !== strpos( $value, '..' ) || false !== strpos( $value, '\\' ) || ! in_array( $value, $allowed_templates, true ) ) {
 			return self::error(
-				'rdp_invalid_page_template',
+				'rpub_invalid_page_template',
 				sprintf(
 					/* translators: %s: post type slug. */
-					__( 'The requested page_template is not registered for the "%s" post type.', 'royal-draft-publisher' ),
+					__( 'The requested page_template is not registered for the "%s" post type.', 'royal-publisher' ),
 					$post_type
 				),
 				422,
@@ -671,7 +671,7 @@ trait Royal_Draft_Publisher_Content {
 
 	private static function active_writable_meta_keys( $settings ) {
 		$saved    = self::parse_meta_keys_input( isset( $settings['allowed_write_meta_keys'] ) ? $settings['allowed_write_meta_keys'] : array() );
-		$filtered = apply_filters( 'rdp_allowed_write_meta_keys', $saved, $settings );
+		$filtered = apply_filters( 'rpub_allowed_write_meta_keys', $saved, $settings );
 		return self::parse_meta_keys_input( is_array( $filtered ) ? $filtered : $saved );
 	}
 
@@ -679,13 +679,13 @@ trait Royal_Draft_Publisher_Content {
 		$read_saved = self::parse_meta_keys_input( isset( $settings['allowed_read_meta_keys'] ) ? $settings['allowed_read_meta_keys'] : array() );
 		$writable   = self::active_writable_meta_keys( $settings );
 		$merged     = array_values( array_unique( array_merge( $read_saved, $writable ) ) );
-		$filtered   = apply_filters( 'rdp_allowed_read_meta_keys', $merged, $settings );
+		$filtered   = apply_filters( 'rpub_allowed_read_meta_keys', $merged, $settings );
 		return self::parse_meta_keys_input( is_array( $filtered ) ? $filtered : $merged );
 	}
 
 	private static function sanitize_meta_value( $value, $depth = 0, $max_length = 10000, $raw_html = false ) {
 		if ( $depth > 3 ) {
-			return self::error( 'rdp_invalid_meta_value', __( 'Meta value nesting exceeds the maximum allowed depth of 3.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_meta_value', __( 'Meta value nesting exceeds the maximum allowed depth of 3.', 'royal-publisher' ), 422 );
 		}
 		if ( null === $value ) {
 			return '';
@@ -695,7 +695,7 @@ trait Royal_Draft_Publisher_Content {
 		}
 		if ( is_int( $value ) || is_float( $value ) ) {
 			if ( is_float( $value ) && ( is_nan( $value ) || is_infinite( $value ) ) ) {
-				return self::error( 'rdp_invalid_meta_value', __( 'Meta numeric value must be finite.', 'royal-draft-publisher' ), 422 );
+				return self::error( 'rpub_invalid_meta_value', __( 'Meta numeric value must be finite.', 'royal-publisher' ), 422 );
 			}
 			return $value;
 		}
@@ -703,10 +703,10 @@ trait Royal_Draft_Publisher_Content {
 			$max_length = self::sanitize_meta_max_length( $max_length );
 			if ( mb_strlen( $value ) > $max_length ) {
 				return self::error(
-					'rdp_invalid_meta_value',
+					'rpub_invalid_meta_value',
 					sprintf(
 						/* translators: %s: maximum allowed character length. */
-						__( 'Meta string value must be %s characters or fewer.', 'royal-draft-publisher' ),
+						__( 'Meta string value must be %s characters or fewer.', 'royal-publisher' ),
 						number_format_i18n( $max_length )
 					),
 					422
@@ -723,7 +723,7 @@ trait Royal_Draft_Publisher_Content {
 		}
 		if ( is_array( $value ) ) {
 			if ( count( $value ) > 100 ) {
-				return self::error( 'rdp_invalid_meta_value', __( 'Meta array value must contain 100 items or fewer.', 'royal-draft-publisher' ), 422 );
+				return self::error( 'rpub_invalid_meta_value', __( 'Meta array value must contain 100 items or fewer.', 'royal-publisher' ), 422 );
 			}
 			$is_list = array_keys( $value ) === range( 0, count( $value ) - 1 );
 			$out     = array();
@@ -736,14 +736,14 @@ trait Royal_Draft_Publisher_Content {
 					$out[] = $clean_v;
 				} else {
 					if ( ! is_string( $k ) || ! self::is_valid_meta_key( $k ) ) {
-						return self::error( 'rdp_invalid_meta_value', __( 'Meta object contains an invalid nested key.', 'royal-draft-publisher' ), 422 );
+						return self::error( 'rpub_invalid_meta_value', __( 'Meta object contains an invalid nested key.', 'royal-publisher' ), 422 );
 					}
 					$out[ $k ] = $clean_v;
 				}
 			}
 			return $out;
 		}
-		return self::error( 'rdp_invalid_meta_value', __( 'Meta values must be strings, numbers, booleans, arrays, or null.', 'royal-draft-publisher' ), 422 );
+		return self::error( 'rpub_invalid_meta_value', __( 'Meta values must be strings, numbers, booleans, arrays, or null.', 'royal-publisher' ), 422 );
 	}
 
 	private static function read_whitelisted_meta( $post_id, $meta_keys ) {
@@ -757,7 +757,7 @@ trait Royal_Draft_Publisher_Content {
 			} else {
 				$val = '';
 			}
-			$out[ $key ] = apply_filters( 'rdp_format_meta_value', $val, $key, (int) $post_id );
+			$out[ $key ] = apply_filters( 'rpub_format_meta_value', $val, $key, (int) $post_id );
 		}
 		return $out;
 	}
@@ -768,14 +768,14 @@ trait Royal_Draft_Publisher_Content {
 			return null;
 		}
 		if ( ! is_array( $raw ) ) {
-			return self::error( 'rdp_invalid_meta_fields', __( 'meta_fields must be a JSON object mapping allowed meta keys to values.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_meta_fields', __( 'meta_fields must be a JSON object mapping allowed meta keys to values.', 'royal-publisher' ), 422 );
 		}
 		if ( empty( $raw ) ) {
 			return array();
 		}
 		// Reject sequential JSON lists such as ["foo", "bar"].
 		if ( array_keys( $raw ) === range( 0, count( $raw ) - 1 ) ) {
-			return self::error( 'rdp_invalid_meta_fields', __( 'meta_fields must be a JSON object mapping allowed meta keys to values.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_meta_fields', __( 'meta_fields must be a JSON object mapping allowed meta keys to values.', 'royal-publisher' ), 422 );
 		}
 		$allowed_write = self::active_writable_meta_keys( $settings );
 		$blocked       = self::blocked_meta_keys();
@@ -787,8 +787,8 @@ trait Royal_Draft_Publisher_Content {
 		}
 		if ( ! empty( $rejected ) ) {
 			return self::error(
-				'rdp_meta_key_not_allowed',
-				__( 'One or more meta_fields keys are not allowed for writing in plugin settings.', 'royal-draft-publisher' ),
+				'rpub_meta_key_not_allowed',
+				__( 'One or more meta_fields keys are not allowed for writing in plugin settings.', 'royal-publisher' ),
 				422,
 				array( 'rejected_keys' => array_values( $rejected ) )
 			);
@@ -806,7 +806,7 @@ trait Royal_Draft_Publisher_Content {
 					array( 'meta_key' => $key )
 				);
 			}
-			$sanitized[ $key ] = apply_filters( 'rdp_sanitize_meta_value', $clean, $key, $value, (int) $post_id );
+			$sanitized[ $key ] = apply_filters( 'rpub_sanitize_meta_value', $clean, $key, $value, (int) $post_id );
 		}
 		return $sanitized;
 	}
@@ -884,33 +884,33 @@ trait Royal_Draft_Publisher_Content {
 			return null;
 		}
 		if ( ! is_scalar( $raw_param ) ) {
-			return self::error( 'rdp_invalid_post_date', __( 'post_date must use the Y-m-d H:i:s format in site time.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_post_date', __( 'post_date must use the Y-m-d H:i:s format in site time.', 'royal-publisher' ), 422 );
 		}
 		$raw = trim( (string) $raw_param );
 		if ( '' === $raw ) {
 			if ( $allow_empty ) {
 				return null;
 			}
-			return self::error( 'rdp_invalid_post_date', __( 'post_date must use the Y-m-d H:i:s format in site time.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_post_date', __( 'post_date must use the Y-m-d H:i:s format in site time.', 'royal-publisher' ), 422 );
 		}
 		$dt = DateTimeImmutable::createFromFormat( 'Y-m-d H:i:s', $raw, wp_timezone() );
 		if ( ! $dt || $dt->format( 'Y-m-d H:i:s' ) !== $raw ) {
-			return self::error( 'rdp_invalid_post_date', __( 'post_date must use the Y-m-d H:i:s format in site time.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_post_date', __( 'post_date must use the Y-m-d H:i:s format in site time.', 'royal-publisher' ), 422 );
 		}
 		return $raw;
 	}
 
 	private static function validate_future_post_date( $post_date ) {
 		if ( null === $post_date || '' === $post_date ) {
-			return self::error( 'rdp_schedule_date_required', __( 'A future post_date is required to schedule a post, or enable schedule date automation in settings.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_schedule_date_required', __( 'A future post_date is required to schedule a post, or enable schedule date automation in settings.', 'royal-publisher' ), 422 );
 		}
 		$dt = DateTimeImmutable::createFromFormat( 'Y-m-d H:i:s', $post_date, wp_timezone() );
 		if ( ! $dt || $dt->format( 'Y-m-d H:i:s' ) !== $post_date ) {
-			return self::error( 'rdp_invalid_post_date', __( 'post_date must use the Y-m-d H:i:s format in site time.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_post_date', __( 'post_date must use the Y-m-d H:i:s format in site time.', 'royal-publisher' ), 422 );
 		}
 		// Require at least 120 seconds in the future so WordPress never auto-transitions 'future' to 'publish'.
 		if ( $dt->getTimestamp() <= ( time() + 120 ) ) {
-			return self::error( 'rdp_past_schedule_date', __( 'Scheduled post_date must be at least 2 minutes in the future so it cannot publish immediately.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_past_schedule_date', __( 'Scheduled post_date must be at least 2 minutes in the future so it cannot publish immediately.', 'royal-publisher' ), 422 );
 		}
 		return $dt;
 	}
@@ -946,7 +946,7 @@ trait Royal_Draft_Publisher_Content {
 
 	private static function validate_slug( $slug ) {
 		if ( ! is_string( $slug ) || 1 !== preg_match( '/^[a-z0-9]+(?:-[a-z0-9]+)*$/', $slug ) || strlen( $slug ) > 200 ) {
-			return self::error( 'rdp_invalid_slug', __( 'Slug must be lowercase letters, numbers and single dashes only.', 'royal-draft-publisher' ), 422 );
+			return self::error( 'rpub_invalid_slug', __( 'Slug must be lowercase letters, numbers and single dashes only.', 'royal-publisher' ), 422 );
 		}
 		return true;
 	}
